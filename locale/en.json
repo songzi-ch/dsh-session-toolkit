@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Session toolkit",
-    "description": "One plugin for hard delete and task alerts: permanently delete a session or workspace from the sidebar, or move an ungrouped session into a workspace with the same working directory; play a chime, show a popup card, highlight the finished sidebar row, and send the dsh-pet desktop pet to the screen centre to shout when a task completes or needs review, approval, or an answer. A visual settings panel lets you toggle each feature and adjust the volume."
+"description": "One plugin for hard delete and task alerts: permanently delete a session or workspace from the sidebar, move an ungrouped session into a workspace with the same working directory, or move a whole workspace folder together with its sessions to a new location; play a chime, show a popup card, highlight the finished sidebar row, and send the dsh-pet desktop pet to the screen centre to shout when a task completes or needs review, approval, or an answer. A visual settings panel lets you toggle each feature and adjust the volume."
   }
 }

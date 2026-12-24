@@ -23,6 +23,7 @@
  */
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import z from '@deepseek-ai/schemastery'
 
 export const name = 'session-toolkit'
@@ -66,6 +67,48 @@ class HardDeleteError extends Error {
 
 const messageOf = (error) => error instanceof Error ? error.message : String(error)
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Same single-segment encoder as dsh-session-persistence-jsonl's format.ts.
+ * It is reimplemented (20 lines) so this bundle does not depend on a
+ * package-private source export of the installed Harness.
+ */
+function encodeSessionPathSegment(raw) {
+  if (raw.length === 0) throw new Error('cannot encode an empty path segment')
+  if (raw === '.') return '~002E'
+  if (raw === '..') return '~002E~002E'
+  let out = ''
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i)
+    const ch = String.fromCharCode(code)
+    if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) out += ch
+    else out += '~' + code.toString(16).toUpperCase().padStart(4, '0')
+  }
+  return out
+}
+
+/** Same readable, lossy project directory key as dsh-session-persistence-jsonl. */
+function sessionProjectKey(cwd) {
+  if (cwd.length === 0) throw new Error('cannot encode an empty project path')
+  let readable = ''
+  let separatorRun = false
+  for (let i = 0; i < cwd.length; i++) {
+    const code = cwd.charCodeAt(i)
+    const ch = String.fromCharCode(code)
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!separatorRun) readable += '-'
+      separatorRun = true
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+      readable += ch
+      separatorRun = false
+    } else {
+      readable += '~' + code.toString(16).toUpperCase().padStart(4, '0')
+      separatorRun = false
+    }
+  }
+  const slug = readable.replace(/^-+/, '') || 'root'
+  return `--${slug.slice(0, 251)}--`
+}
 
 /**
  * @param {import('@deepseek-ai/cordis').Context} ctx Host plugin context.
@@ -442,12 +485,311 @@ export function apply(ctx) {
     return { sessionId, workspaceId, title: workspace.title, already: false }
   }
 
+  // -------------------------------------------------------------------------
+  // Move a whole Workspace: its directory, its recorded path, and the cwd of
+  // every Session stored under that directory. DSH persists absolute paths in
+  // both the Workspace record and each Session header, so a directory rename
+  // outside this plugin would silently orphan all of its Sessions.
+  // -------------------------------------------------------------------------
+  const sameFsPath = (left, right) => {
+    const a = path.resolve(left)
+    const b = path.resolve(right)
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  }
+  const isInsidePath = (child, parent) => {
+    const base = path.resolve(parent)
+    const prefix = (base.endsWith(path.sep) ? base : base + path.sep)
+    const value = path.resolve(child)
+    return process.platform === 'win32' ? value.toLowerCase().startsWith(prefix.toLowerCase()) : value.startsWith(prefix)
+  }
+  const existsPath = async (value) => {
+    try { await fs.lstat(value); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error }
+  }
+  async function moveDirectory(from, to) {
+    try {
+      await fs.rename(from, to)
+    } catch (error) {
+      if (error.code !== 'EXDEV') throw error
+      try {
+        await fs.cp(from, to, { recursive: true, errorOnExist: true, force: false })
+        await fs.rm(from, { recursive: true, force: true })
+      } catch (copyError) {
+        try { await fs.rm(to, { recursive: true, force: true }) } catch { /* best effort */ }
+        throw copyError
+      }
+    }
+  }
+
+  /**
+   * Rewrite only the first JSONL line (the immutable Session header) inside a
+   * zstd session log. Returns the previous cwd so a rollback can restore it.
+   */
+  async function rewriteSessionLogCwd(filePath, newCwd) {
+    const compressed = await fs.readFile(filePath)
+    let text
+    try { text = zstdDecompressSync(compressed).toString('utf8') } catch (error) {
+      throw new Error(`cannot decode session log ${filePath}: ${messageOf(error)}`)
+    }
+    const newline = text.indexOf('\n')
+    const firstLine = newline === -1 ? text : text.slice(0, newline)
+    let header
+    try { header = JSON.parse(firstLine) } catch (error) {
+      throw new Error(`cannot parse session header in ${filePath}: ${messageOf(error)}`)
+    }
+    if (header === null || typeof header !== 'object' || header.type !== 'session' || typeof header.cwd !== 'string') {
+      throw new Error(`unexpected session header in ${filePath}`)
+    }
+    const previousCwd = header.cwd
+    header.cwd = newCwd
+    // The persistence format requires the first zstd frame to be exactly one
+    // header line. Keep that frame separate and put the remaining JSONL in a
+    // second valid frame instead of recompressing the whole log as one frame.
+    const compressionOptions = { params: { [zlibConstants.ZSTD_c_checksumFlag]: 1 } }
+    const frames = [zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n', 'utf8'), compressionOptions)]
+    const remainder = newline === -1 ? '' : text.slice(newline + 1)
+    if (remainder.length > 0) frames.push(zstdCompressSync(Buffer.from(remainder, 'utf8'), compressionOptions))
+    const nextCompressed = Buffer.concat(frames)
+    const tempPath = `${filePath}.session-toolkit-${process.pid}.tmp`
+    await fs.writeFile(tempPath, nextCompressed)
+    try {
+      await fs.rename(tempPath, filePath)
+    } catch (error) {
+      try { await fs.rm(tempPath, { force: true }) } catch { /* best effort */ }
+      throw error
+    }
+    return previousCwd
+  }
+
+  async function relocateWorkspace(payload) {
+    const workspaceId = assertId(payload?.workspaceId, 'workspaceId')
+    const rawPath = typeof payload?.path === 'string' ? payload.path.trim() : ''
+    if (rawPath === '' || rawPath.includes('\0') || !path.isAbsolute(rawPath)) {
+      throw new HardDeleteError('session-toolkit/bad-destination', 'The new workspace path must be an absolute path.', { reason: 'invalid' })
+    }
+    const workspace = ctx.workspaceRegistry.list().find((entry) => entry.id === workspaceId)
+    if (workspace === undefined) {
+      throw new HardDeleteError('session-toolkit/workspace-not-found', `Workspace "${workspaceId}" was not found.`, { workspaceId })
+    }
+    const sourcePath = workspace.path
+    const targetPath = path.resolve(rawPath)
+    if (sameFsPath(sourcePath, targetPath)) {
+      throw new HardDeleteError('session-toolkit/bad-destination', 'The new path is the same as the current workspace path.', { reason: 'same' })
+    }
+    if (isInsidePath(targetPath, sourcePath)) {
+      throw new HardDeleteError('session-toolkit/bad-destination', 'The new path cannot be inside the current workspace directory.', { reason: 'inside-source' })
+    }
+
+    let targetStat
+    try { targetStat = await fs.lstat(targetPath) } catch (error) { if (error.code !== 'ENOENT') throw error }
+    if (targetStat !== undefined) {
+      if (!targetStat.isDirectory() || (await fs.readdir(targetPath)).length > 0) {
+        throw new HardDeleteError(
+          'session-toolkit/destination-exists',
+          `Destination "${targetPath}" already exists and is not an empty directory.`,
+          { path: targetPath },
+        )
+      }
+    }
+    if (ctx.workspaceRegistry.list().some((entry) => entry.id !== workspaceId && sameFsPath(entry.path, targetPath))) {
+      throw new HardDeleteError(
+        'session-toolkit/destination-exists',
+        `Destination "${targetPath}" is already the path of another workspace.`,
+        { path: targetPath },
+      )
+    }
+
+    const nestedWorkspaces = ctx.workspaceRegistry.list()
+      .filter((entry) => entry.id !== workspaceId && isInsidePath(entry.path, sourcePath))
+    if (nestedWorkspaces.length > 0) {
+      throw new HardDeleteError(
+        'session-toolkit/nested-workspace',
+        'The workspace directory contains nested workspaces. Move them out first.',
+        { workspaceIds: nestedWorkspaces.map((entry) => entry.id), names: nestedWorkspaces.map((entry) => entry.title) },
+      )
+    }
+
+    const snapshots = await ctx.sessionPersistence.list()
+    const moved = []
+    const nestedSessionIds = []
+    for (const snapshot of snapshots) {
+      const cwd = snapshot.header ? snapshot.header.cwd : undefined
+      if (typeof cwd !== 'string' || cwd === '') continue
+      let resolved
+      try { resolved = await fs.realpath(cwd) } catch { continue }
+      if (sameFsPath(resolved, sourcePath)) moved.push(snapshot)
+      else if (isInsidePath(resolved, sourcePath)) nestedSessionIds.push(snapshot.header.id)
+    }
+    if (nestedSessionIds.length > 0) {
+      throw new HardDeleteError(
+        'session-toolkit/nested-sessions',
+        'The workspace directory contains sessions from another directory. Move them out first.',
+        { sessionIds: nestedSessionIds },
+      )
+    }
+
+    const idsToCheck = [...new Set([...workspace.sessionIds, ...moved.map((snapshot) => snapshot.header.id)])]
+    const liveSessionIds = idsToCheck.filter((id) => ctx.sessions.get(id) !== undefined || ctx.agents.get(id) !== undefined)
+    for (const id of idsToCheck) {
+      try {
+        await assertInactive(id)
+      } catch (error) {
+        if (error instanceof HardDeleteError && error.code === 'session-toolkit/session-active') {
+          throw new HardDeleteError(
+            'session-toolkit/session-active',
+            'A session in this workspace still has running work. Stop it before moving the workspace.',
+            { sessionId: id, families: error.details?.families ?? [] },
+          )
+        }
+        throw error
+      }
+    }
+
+    let root
+    let oldProjectDir
+    for (const snapshot of moved) {
+      const location = snapshot.location
+      if (!location || location.kind !== 'jsonl' || typeof location.path !== 'string') {
+        throw new HardDeleteError(
+          'session-toolkit/relocate-unsupported',
+          'A session in this workspace has no ordinary JSONL log, so its directory cannot be moved safely.',
+          { sessionId: snapshot.header.id },
+        )
+      }
+      const sessionDirectory = path.dirname(location.path)
+      const projectDirectory = path.dirname(sessionDirectory)
+      const candidateRoot = path.dirname(projectDirectory)
+      if (root === undefined) {
+        root = candidateRoot
+        oldProjectDir = projectDirectory
+      } else if (!sameFsPath(root, candidateRoot) || !sameFsPath(oldProjectDir, projectDirectory)) {
+        throw new HardDeleteError(
+          'session-toolkit/relocate-unsupported',
+          'The sessions of this workspace are not stored under one project directory.',
+          { sessionId: snapshot.header.id },
+        )
+      }
+    }
+
+    // A live Session keeps its write handle and its header in memory, so it
+    // must be unloaded before the log file can be rewritten. Disposal uses the
+    // same lifecycle close as hard delete; every session was checked inactive
+    // above, so no running turn is interrupted.
+    for (const id of liveSessionIds) await disposeLiveAgent(id)
+
+    let workspaceMoved = false
+    let projectMoved = false
+    let indexReplaced = false
+    let canonicalPath = targetPath
+    let newProjectDir = oldProjectDir
+    const rewritten = []
+    try {
+      if (targetStat !== undefined) await fs.rmdir(targetPath)
+      await fs.mkdir(path.dirname(targetPath), { recursive: true })
+      await moveDirectory(sourcePath, targetPath)
+      workspaceMoved = true
+      canonicalPath = await fs.realpath(targetPath)
+
+      if (moved.length > 0) {
+        newProjectDir = path.join(root, sessionProjectKey(canonicalPath))
+        if (sameFsPath(newProjectDir, oldProjectDir)) {
+          throw new HardDeleteError(
+            'session-toolkit/destination-exists',
+            'The destination maps to the same session storage directory. Choose a different path.',
+            { path: newProjectDir },
+          )
+        }
+        if (await existsPath(newProjectDir)) {
+          throw new HardDeleteError(
+            'session-toolkit/destination-exists',
+            `The session storage for "${canonicalPath}" already exists. Choose a different path.`,
+            { path: newProjectDir },
+          )
+        }
+        for (const snapshot of moved) {
+          const previousCwd = await rewriteSessionLogCwd(snapshot.location.path, canonicalPath)
+          rewritten.push({ path: snapshot.location.path, previousCwd })
+        }
+        await fs.rename(oldProjectDir, newProjectDir)
+        projectMoved = true
+      }
+
+      if (typeof ctx.workspaceRegistry.replaceHeaderIndex !== 'function' || typeof workspace.mutate !== 'function') {
+        throw new Error('workspace registry internals are not available in this Harness version')
+      }
+      const freshBeforeIndex = await ctx.sessionPersistence.list()
+      await ctx.workspaceRegistry.replaceHeaderIndex([
+        ...freshBeforeIndex.map((snapshot) => snapshot.header),
+        ...ctx.sessions.list().map((session) => session.header),
+      ])
+      indexReplaced = true
+      // `mutate` is WorkspaceEntity's package-private durable record write. It
+      // also filters accounts against the freshly indexed session paths, which
+      // now match `canonicalPath`, so the membership survives unchanged.
+      const oldBase = path.basename(sourcePath)
+      const newBase = path.basename(canonicalPath)
+      const renameTitle = workspace.title === oldBase && newBase !== '' && newBase !== oldBase
+      await workspace.mutate((record) => ({
+        ...record,
+        path: canonicalPath,
+        ...(renameTitle ? { title: newBase } : {}),
+      }))
+
+      try {
+        const projectionTable = ctx.get('storageDomain')?.get('session_projcache')?.table('sessions')
+        if (projectionTable !== undefined && typeof projectionTable.delete === 'function') {
+          for (const snapshot of moved) await projectionTable.delete(snapshot.header.id)
+        }
+      } catch (error) {
+        ctx.logger.warn(`session-toolkit: projection cache cleanup after moving workspace failed: ${messageOf(error)}`)
+      }
+
+      return {
+        workspaceId,
+        title: workspace.title,
+        path: canonicalPath,
+        previousPath: sourcePath,
+        sessionCount: moved.length,
+      }
+    } catch (error) {
+      let rollbackError
+      try {
+        if (projectMoved) {
+          await fs.rename(newProjectDir, oldProjectDir)
+          projectMoved = false
+        }
+        for (const entry of rewritten.reverse()) {
+          try { await rewriteSessionLogCwd(entry.path, entry.previousCwd) } catch (restoreError) { rollbackError = restoreError }
+        }
+        if (workspaceMoved) {
+          await fs.rename(targetPath, sourcePath)
+          workspaceMoved = false
+        }
+        if (indexReplaced) {
+          const freshAfterRollback = await ctx.sessionPersistence.list()
+          await ctx.workspaceRegistry.replaceHeaderIndex(freshAfterRollback.map((snapshot) => snapshot.header))
+        }
+      } catch (restoreFailure) {
+        rollbackError = restoreFailure
+      }
+      if (error instanceof HardDeleteError) {
+        const details = rollbackError === undefined ? error.details : { ...error.details, rollbackError: messageOf(rollbackError) }
+        throw new HardDeleteError(error.code, error.message, details)
+      }
+      throw new HardDeleteError(
+        'session-toolkit/relocate-failed',
+        rollbackError === undefined ? messageOf(error) : `${messageOf(error)} (rollback failed: ${messageOf(rollbackError)})`,
+        { workspaceId, sourcePath, targetPath, rollbackFailed: rollbackError !== undefined },
+      )
+    }
+  }
+
   ctx.effect(() => ctx.connection.rpc.handle(CHANNEL, async (endpoint, payload) => {
     try {
       if (endpoint === 'delete-session') return { ok: true, value: await enqueue(() => deleteSession(payload)) }
       if (endpoint === 'delete-workspace') return { ok: true, value: await enqueue(() => deleteWorkspace(payload)) }
       if (endpoint === 'move-options') return { ok: true, value: await moveOptions(payload) }
       if (endpoint === 'move-session') return { ok: true, value: await enqueue(() => moveSession(payload)) }
+      if (endpoint === 'relocate-workspace') return { ok: true, value: await enqueue(() => relocateWorkspace(payload)) }
       return failureOf(new HardDeleteError('session-toolkit/unknown-endpoint', `Unknown session-toolkit endpoint "${endpoint}".`, {}))
     } catch (error) {
       return failureOf(error)

@@ -133,6 +133,31 @@ window.__ModuleLoader__.load({
       moveUnsupported: '只能移动普通会话。',
       moveToast: '已把会话移动到“{name}”',
       moveAlready: '这个会话已经在该工作区中。',
+      menuRelocate: '移动工作区目录…',
+      relocTitle: '移动工作区目录',
+      relocDesc: '把工作区“{name}”的文件夹，连同名下 {count} 个会话一起搬到新位置。会话的原始工作目录会同步改成新路径，工作区归属不变。',
+      relocWarn: '搬移时会自动关闭这个工作区里已经打开的会话；正在运行的任务会阻止搬移。历史消息里出现的旧路径不会改写。',
+      relocOldPath: '当前路径',
+      relocNewPath: '新路径',
+      relocPick: '选择父文件夹…',
+      relocPickHint: '选择父文件夹后会自动在后面加上原来的文件夹名，也可以再手动修改。',
+      relocPathHint: '目标必须是绝对路径，可以不存在或为空文件夹；不能放在当前工作区目录里面。',
+      relocConfirm: '移动工作区',
+      relocMoving: '正在搬移…',
+      relocPicking: '正在选择…',
+      relocSame: '新路径和当前路径相同。',
+      relocInside: '新路径不能放在当前工作区目录里面。',
+      relocInvalid: '请输入有效的绝对路径。',
+      relocExists: '目标路径已存在且不是空文件夹，或者已经被另一个工作区占用。',
+      relocBusy: '这些会话还打开着：{names}。请先关闭它们，或重启 DSH 后再搬。',
+      relocActive: '有会话还有任务正在运行：{names}。请先停止后再搬。',
+      relocCloseFailed: '无法关闭这个工作区里的会话，搬移已取消。',
+      relocNestedWorkspace: '这个目录里还有嵌套的工作区：{names}。请先移出或删除它们。',
+      relocNestedSessions: '这个目录里还有属于其它目录的会话，为了安全没有移动。',
+      relocUnsupported: '这些会话的存储格式不支持搬移。',
+      relocFailed: '搬移失败：{message}',
+      relocSuccess: '已把工作区搬到：{path}',
+      relocPickFailed: '打开目录选择器失败：{message}',
     }
 
     const en = {
@@ -243,6 +268,31 @@ window.__ModuleLoader__.load({
       moveUnsupported: 'Only ordinary conversations can be moved.',
       moveToast: 'Moved the session to “{name}”',
       moveAlready: 'This session is already in that workspace.',
+      menuRelocate: 'Move workspace folder…',
+      relocTitle: 'Move workspace folder',
+      relocDesc: 'Move the folder for “{name}” and its {count} session(s) together to a new location. Each session’s original working directory is updated to the new path; workspace membership is kept.',
+      relocWarn: 'Open sessions in this workspace are closed automatically while moving; running work blocks the move. Old paths mentioned in message history are not rewritten.',
+      relocOldPath: 'Current path',
+      relocNewPath: 'New path',
+      relocPick: 'Choose parent folder…',
+      relocPickHint: 'The original folder name is appended automatically; you can edit it after choosing.',
+      relocPathHint: 'Use an absolute path. It may not exist yet or be an empty folder; it cannot be inside the current workspace folder.',
+      relocConfirm: 'Move workspace',
+      relocMoving: 'Moving…',
+      relocPicking: 'Choosing…',
+      relocSame: 'The new path is the same as the current path.',
+      relocInside: 'The new path cannot be inside the current workspace folder.',
+      relocInvalid: 'Enter a valid absolute path.',
+      relocExists: 'The destination already exists and is not empty, or is already used by another workspace.',
+      relocBusy: 'These sessions are still open: {names}. Close them or restart DSH before moving.',
+      relocActive: 'A session still has running work: {names}. Stop it before moving.',
+      relocCloseFailed: 'Could not close a session in this workspace, so the move was cancelled.',
+      relocNestedWorkspace: 'This folder contains nested workspaces: {names}. Move them out or delete them first.',
+      relocNestedSessions: 'This folder contains sessions from another directory, so nothing was moved.',
+      relocUnsupported: 'The storage format of these sessions cannot be moved.',
+      relocFailed: 'Move failed: {message}',
+      relocSuccess: 'Moved the workspace to {path}',
+      relocPickFailed: 'Could not open the directory picker: {message}',
     }
 
     /** pendingInteraction.kind -> our alert kind. Plan reviews and unknown domains use "review". */
@@ -439,6 +489,16 @@ window.__ModuleLoader__.load({
 .dsh-hd-btn-primary { background: var(--dsw-alias-brand-primary); color: #fff; }
 .dsh-hd-btn-primary:hover:not(:disabled) { filter: brightness(1.05); }
 .dsh-hd-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+
+/* ---------- relocate-workspace dialog ---------- */
+.dsh-rl-field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+.dsh-rl-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-rl-path { font-size: 12px; line-height: 18px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.2)); overflow-wrap: anywhere; font-family: var(--dsw-font-mono, ui-monospace, Consolas, monospace); }
+.dsh-rl-row { display: flex; align-items: center; gap: 8px; }
+.dsh-rl-input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.32)); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-family: var(--dsw-font-mono, ui-monospace, Consolas, monospace); }
+.dsh-rl-input:focus { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.dsh-rl-input:disabled { opacity: .55; }
+.dsh-rl-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 `
 
     function replyGlyph(kind) {
@@ -1084,6 +1144,126 @@ window.__ModuleLoader__.load({
         }
 
         // ---------------------------------------------------------------
+        // Relocate-workspace dialog state
+        // ---------------------------------------------------------------
+        let relocateSnapshot = {
+          open: false, workspaceId: null, title: '', oldPath: '', count: 0,
+          newPath: '', busy: false, picking: false, error: null,
+        }
+        const relocateSubscribers = new Set()
+        const relocateGetSnapshot = () => relocateSnapshot
+        const relocateSubscribe = (listener) => {
+          relocateSubscribers.add(listener)
+          return () => { relocateSubscribers.delete(listener) }
+        }
+        const relocateSetSnapshot = (next) => {
+          relocateSnapshot = next
+          for (const listener of [...relocateSubscribers]) listener()
+        }
+
+        const relocateErrorText = (failure) => {
+          const details = failure && failure.details ? failure.details : {}
+          switch (failure && failure.code) {
+            case 'session-toolkit/workspace-busy': {
+              const ids = Array.isArray(details.sessionIds) ? details.sessionIds : []
+              const names = ids.slice(0, 3).map((id) => titleOf(id)).join('、')
+                + (ids.length > 3 ? ts('namesMore', { count: String(ids.length - 3) }) : '')
+              return ts('relocBusy', { names })
+            }
+            case 'session-toolkit/destination-exists': return ts('relocExists')
+            case 'session-toolkit/bad-destination':
+              if (details.reason === 'same') return ts('relocSame')
+              if (details.reason === 'inside-source') return ts('relocInside')
+              return ts('relocInvalid')
+            case 'session-toolkit/nested-workspace':
+              return ts('relocNestedWorkspace', { names: Array.isArray(details.names) ? details.names.join('、') : '' })
+            case 'session-toolkit/nested-sessions': return ts('relocNestedSessions')
+            case 'session-toolkit/relocate-unsupported': return ts('relocUnsupported')
+            case 'session-toolkit/session-active':
+              return ts('relocActive', { names: details.sessionId ? titleOf(details.sessionId) : '' })
+            case 'session-toolkit/live-not-closable': return ts('relocCloseFailed')
+            case 'session-toolkit/workspace-not-found':
+            case 'session-toolkit/not-found': return ts('errorNotFound')
+            default: return ts('relocFailed', { message: failure && failure.message ? failure.message : 'unknown' })
+          }
+        }
+
+        const openRelocate = (target) => {
+          const item = ctx.workspaces.list.getSnapshot().items
+            .find((entry) => entry.workspaceId === target.workspaceId)
+          if (item === undefined) return
+          relocateSetSnapshot({
+            open: true, workspaceId: item.workspaceId,
+            title: target.displayTitle || item.title || ts('untitledWorkspace'),
+            oldPath: item.path, count: Array.isArray(item.sessionIds) ? item.sessionIds.length : 0,
+            newPath: item.path, busy: false, picking: false, error: null,
+          })
+        }
+
+        const closeRelocate = () => {
+          if (relocateSnapshot.busy) return
+          relocateSetSnapshot({ ...relocateSnapshot, open: false, error: null })
+        }
+
+        const pickRelocateParent = async () => {
+          const current = relocateSnapshot
+          if (!current.open || current.busy || current.picking) return
+          relocateSetSnapshot({ ...current, picking: true, error: null })
+          try {
+            const chosen = await ctx.uiWorkspace.pickDirectory()
+            if (!relocateSnapshot.open || relocateSnapshot.workspaceId !== current.workspaceId) return
+            if (chosen === null || chosen === undefined || chosen === '') {
+              relocateSetSnapshot({ ...relocateSnapshot, picking: false })
+              return
+            }
+            const separator = chosen.includes('\\') ? '\\' : '/'
+            const base = current.oldPath.split(/[\\/]/).filter(Boolean).pop() || 'workspace'
+            const combined = chosen.replace(/[\\/]+$/, '') + separator + base
+            relocateSetSnapshot({ ...relocateSnapshot, picking: false, newPath: combined })
+          } catch (error) {
+            if (relocateSnapshot.open && relocateSnapshot.workspaceId === current.workspaceId) {
+              relocateSetSnapshot({
+                ...relocateSnapshot, picking: false,
+                error: ts('relocPickFailed', { message: error instanceof Error ? error.message : String(error) }),
+              })
+            }
+          }
+        }
+
+        const confirmRelocate = async () => {
+          const current = relocateSnapshot
+          if (!current.open || current.busy || current.picking) return
+          const targetPath = current.newPath.trim()
+          if (targetPath === '') {
+            relocateSetSnapshot({ ...current, error: ts('relocInvalid') })
+            return
+          }
+          relocateSetSnapshot({ ...current, busy: true, error: null })
+          try {
+            const result = await ctx.connection.rpc.call(CHANNEL, 'relocate-workspace', {
+              workspaceId: current.workspaceId, path: targetPath,
+            }, undefined)
+            if (!result || result.ok !== true) {
+              if (relocateSnapshot.open && relocateSnapshot.workspaceId === current.workspaceId) {
+                relocateSetSnapshot({ ...relocateSnapshot, busy: false, error: relocateErrorText(result && result.error) })
+              }
+              return
+            }
+            const moved = result.value
+            relocateSetSnapshot({ ...relocateSnapshot, open: false, busy: false, error: null, newPath: '' })
+            try { await ctx.sessions.refresh() } catch (error) { console.warn('[session-toolkit] session list refresh after workspace move failed:', error) }
+            ctx.contextMenus.notify(ts('relocSuccess', { path: moved.path }), true)
+          } catch (error) {
+            if (relocateSnapshot.open && relocateSnapshot.workspaceId === current.workspaceId) {
+              relocateSetSnapshot({
+                ...relocateSnapshot, busy: false,
+                error: ts('relocFailed', { message: error instanceof Error ? error.message : String(error) }),
+              })
+            }
+          }
+        }
+
+        // ---------------------------------------------------------------
         // Components
         // ---------------------------------------------------------------
         function TrashIcon(props) {
@@ -1372,6 +1552,129 @@ window.__ModuleLoader__.load({
           )
         }
 
+        function RelocateDialog() {
+          React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
+          const state = React.useSyncExternalStore(relocateSubscribe, relocateGetSnapshot, relocateGetSnapshot)
+          const dialogRef = React.useRef(null)
+          const restoreRef = React.useRef(null)
+          const open = state.open
+
+          React.useEffect(() => {
+            if (!open) return
+            restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            const dialog = dialogRef.current
+            if (dialog !== null) {
+              const input = dialog.querySelector('#dsh-rl-newpath')
+              if (input instanceof HTMLElement) { input.focus() } else dialog.focus()
+            }
+            const onKeyDown = (event) => {
+              if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return
+              if (event.key === 'Escape' && !event.shiftKey) {
+                event.preventDefault()
+                if (!event.repeat) closeRelocate()
+                return
+              }
+              if (event.key !== 'Tab') return
+              const root = dialogRef.current
+              if (root === null) return
+              const items = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
+              if (items.length === 0) { event.preventDefault(); return }
+              const first = items[0]
+              const last = items[items.length - 1]
+              const active = document.activeElement
+              const atEdge = event.shiftKey ? active === first : active === last
+              if (!root.contains(active) || atEdge) {
+                event.preventDefault()
+                ;(event.shiftKey ? last : first).focus()
+              }
+            }
+            document.addEventListener('keydown', onKeyDown)
+            return () => {
+              document.removeEventListener('keydown', onKeyDown)
+              const previous = restoreRef.current
+              restoreRef.current = null
+              if (previous instanceof HTMLElement && previous.isConnected) {
+                try { previous.focus({ preventScroll: true }) } catch { /* ignore */ }
+              }
+            }
+          }, [open])
+
+          React.useEffect(() => {
+            if (state.busy && dialogRef.current !== null) dialogRef.current.focus()
+          }, [state.busy])
+
+          if (!open) return null
+
+          const controlsDisabled = state.busy || state.picking
+          const canConfirm = !controlsDisabled && state.newPath.trim() !== ''
+          const setPath = (value) => {
+            if (relocateSnapshot.open && relocateSnapshot.workspaceId === state.workspaceId) {
+              relocateSetSnapshot({ ...relocateSnapshot, newPath: value, error: null })
+            }
+          }
+
+          return createPortal(
+            h('div', { className: 'dsh-hd-root', role: 'presentation' },
+              h('div', { className: 'dsh-hd-mask', 'aria-hidden': 'true', onClick: closeRelocate }),
+              h('div', {
+                ref: dialogRef, className: 'dsh-hd-dialog', tabIndex: -1, role: 'dialog',
+                'aria-modal': 'true', 'aria-labelledby': 'dsh-rl-title', 'aria-busy': state.busy,
+              },
+                h('div', { className: 'dsh-hd-header' },
+                  h('h2', { id: 'dsh-rl-title', className: 'dsh-hd-title' }, ts('relocTitle')),
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-close', 'aria-label': ts('close'),
+                    onClick: closeRelocate, disabled: state.busy,
+                  }, h(CloseIcon)),
+                ),
+                h('div', { className: 'dsh-hd-body' },
+                  h('p', { className: 'dsh-hd-desc' },
+                    ts('relocDesc', { name: state.title, count: String(state.count) })),
+                  h('div', { className: 'dsh-hd-note' },
+                    h('span', { className: 'dsh-hd-note-icon' }, h(WarningIcon)),
+                    h('span', null, ts('relocWarn')),
+                  ),
+                  h('div', { className: 'dsh-rl-field' },
+                    h('label', { className: 'dsh-rl-label', htmlFor: 'dsh-rl-newpath' }, ts('relocNewPath')),
+                    h('div', { className: 'dsh-rl-row' },
+                      h('input', {
+                        id: 'dsh-rl-newpath', className: 'dsh-rl-input', type: 'text',
+                        value: state.newPath, disabled: controlsDisabled,
+                        spellCheck: false, autoComplete: 'off',
+                        onChange: (event) => setPath(event.target.value),
+                        onKeyDown: (event) => {
+                          if (event.key === 'Enter' && !event.shiftKey) {
+                            event.preventDefault()
+                            if (canConfirm) void confirmRelocate()
+                          }
+                        },
+                      }),
+                      h('button', {
+                        type: 'button', className: 'dsh-hd-btn dsh-hd-btn-outline',
+                        disabled: controlsDisabled, onClick: () => { void pickRelocateParent() },
+                      }, state.picking ? ts('relocPicking') : ts('relocPick')),
+                    ),
+                  ),
+                  h('p', { className: 'dsh-rl-hint' }, ts('relocPathHint')),
+                  h('p', { className: 'dsh-rl-hint' }, ts('relocPickHint')),
+                  state.error !== null && h('div', { className: 'dsh-hd-error', role: 'alert' }, state.error),
+                ),
+                h('div', { className: 'dsh-hd-footer' },
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-outline',
+                    disabled: state.busy, onClick: closeRelocate,
+                  }, ts('cancel')),
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-primary',
+                    disabled: !canConfirm, onClick: () => { void confirmRelocate() },
+                  }, state.busy ? ts('relocMoving') : ts('relocConfirm')),
+                ),
+              ),
+            ),
+            document.body,
+          )
+        }
+
         function AlertOverlay() {
           React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
           const state = React.useSyncExternalStore(subscribe, getShot, getShot)
@@ -1602,6 +1905,10 @@ window.__ModuleLoader__.load({
         }, MoveDialog))
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'session-toolkit.relocate', order: 9000,
+        }, RelocateDialog))
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'session-toolkit.alerts', order: 9000,
         }, AlertOverlay))
 
@@ -1631,6 +1938,23 @@ window.__ModuleLoader__.load({
             }]
           },
         }), 'session-toolkit: move session menu action')
+
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'session-toolkit.relocate.workspace', target: 'workspace', order: 390,
+          resolve: (target) => {
+            const item = ctx.workspaces.list.getSnapshot().items
+              .find((entry) => entry.workspaceId === target.workspaceId)
+            if (item === undefined) return []
+            return [{
+              id: 'relocate-workspace',
+              label: ts('menuRelocate'),
+              icon: { key: 'session-toolkit.move' },
+              afterContent: true,
+              separatorBefore: true,
+              run: () => { openRelocate(target) },
+            }]
+          },
+        }), 'session-toolkit: relocate workspace menu action')
 
         ctx.effect(() => ctx.contextMenus.register({
           id: 'session-toolkit.delete.session', target: 'session', order: 700,
