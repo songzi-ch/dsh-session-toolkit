@@ -1,0 +1,7 @@
+﻿node_modules/
+*.tgz
+dist/
+.test-home/
+.test-work/
+.tk-test-*/
+.ptc-*/

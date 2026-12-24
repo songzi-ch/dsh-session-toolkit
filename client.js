@@ -1,0 +1,1343 @@
+/**
+ * Browser half of @local/dsh-session-toolkit.
+ *
+ * Merges the former "hard delete" and "task alerts" bundle into one plugin:
+ *   - context-menu permanent deletion of a Session or a Workspace;
+ *   - a chime, popup card, tinted sidebar row and desktop-pet shout when a
+ *     Session finishes, fails, or waits for review / approval / an answer;
+ *   - a settings panel in Settings and on the bundle page that reads and
+ *     writes the Host Config form (volatile fields, live updates).
+ */
+window.__ModuleLoader__.load({
+  id: '@local/dsh-session-toolkit',
+  factory(require) {
+    const React = require('react')
+    const { createPortal } = require('react-dom')
+    const h = React.createElement
+
+    const NS = 'sessionToolkit'
+    const CHANNEL = '/session-toolkit'
+    const PET_BASE = '/dsh-pet-7340'
+    const CONFIG_NS_HINT = 'session-toolkit'
+    const ALERT_TTL_MS = 12000
+    const RECENT_TTL_MS = 30000
+    const PET_COALESCE_MS = 140
+    const PET_CONFIG_TTL_MS = 60000
+    const MAX_ALERTS = 4
+
+    const zh = {
+      untitled: '未命名',
+      untitledWorkspace: '未命名工作区',
+      menuSession: '彻底删除会话…',
+      menuWorkspace: '彻底删除工作区及其会话…',
+      dialogSessionTitle: '彻底删除这个会话？',
+      dialogWorkspaceTitle: '彻底删除这个工作区及其会话？',
+      dialogSessionDescription: '将永久删除会话“{name}”的聊天记录，以及它在 DSH 中保存的日志和缓存。删除后无法恢复。',
+      dialogWorkspaceDescription: '将永久删除工作区“{name}”在 DSH 中的注册记录，以及其名下全部 {count} 个会话。磁盘上的工作区文件夹和文件不会被删除。删除后无法恢复。',
+      dialogSessionNote: '会话中的聊天记录将无法找回。',
+      dialogWorkspaceNote: '不会删除磁盘上的工作区文件夹和其中的文件。',
+      dialogWorkspaceEmpty: '这个工作区名下没有会话，只会删除工作区的注册记录；磁盘上的工作区文件夹不会被删除。',
+      cancel: '取消',
+      close: '关闭',
+      deleting: '正在删除…',
+      retry: '重试',
+      confirmSession: '永久删除',
+      confirmWorkspace: '永久删除工作区',
+      errorSessionActive: '这个会话仍有正在运行的任务{detail}。请先停止它，再回来删除。',
+      errorWorkspaceActive: '这个工作区还有 {count} 个会话正在运行：{names}。请先停止它们，再回来删除。',
+      namesMore: ' 等另外 {count} 个',
+      errorNotFound: '找不到这个会话或工作区，它可能已经被删除了。',
+      errorPartial: '删除未完成：已删除 {deleted} 个会话，{failed} 个失败。工作区的注册记录已保留，请重试。',
+      errorFailed: '删除失败：{message}',
+      errorBusy: '删除仍在进行中，请稍候。',
+      errorLiveNotClosable: '无法关闭仍驻留内存的会话，因此没有删除任何数据。请重启 DeepSeek Harness 后再试；如果问题持续，可能是版本不兼容。',
+      errorUnsupportedSession: '只能删除普通会话。子代理或侧边对话不能通过这个入口删除。',
+      errorUnsupportedBackend: '当前的会话存储没有逐个会话的文件，本插件无法安全删除。未删除任何数据。',
+      errorUnsafePath: '存储返回的会话路径不安全，本插件拒绝删除。未删除任何数据。',
+      errorStorage: '读取或删除会话存储时失败，未完成删除。请稍后重试。',
+      errorBadRequest: '请求无效。请关闭对话框后再试。',
+      errorInternal: '发生内部错误，未完成删除。请稍后重试。',
+      toastSessionDeleted: '已永久删除会话“{name}”',
+      toastWorkspaceDeleted: '已永久删除工作区“{name}”及 {count} 个会话',
+      toastWorkspaceDeletedEmpty: '已永久删除工作区“{name}”',
+      activeDetail: '（{families}）',
+      activeTurn: '进行中的回合',
+      activeSubagent: '子代理',
+      activeJob: '后台任务',
+      activeSchedule: '定时提醒',
+      activeOther: '其它任务',
+      'title.done': '任务已完成',
+      'title.failed': '任务出错',
+      'title.review': '待审查',
+      'title.approval': '待批准',
+      'title.question': '待回答',
+      'badge.done': '已完成',
+      'badge.failed': '出错',
+      'badge.review': '待审查',
+      'badge.approval': '待批准',
+      'badge.question': '待回答',
+      'hint.open': '点击查看会话',
+      'pet.done': '任务已完成！',
+      'pet.failed': '任务出错了…',
+      'pet.review': '待审查！',
+      'pet.approval': '待批准！',
+      'pet.question': '待回答！',
+      'settings.nav': '会话工具箱',
+      'settings.lead': '「彻底删除」和「任务提醒」合在一个插件里。修改下面的选项后点“保存”，立即生效。',
+      'settings.alertsTitle': '任务提醒',
+      'settings.alertsHint': '任务完成或需要你处理时：播放提示音、弹出提醒卡片、给侧栏行上色，并让桌宠喊一句。',
+      'settings.master': '启用任务提醒',
+      'settings.masterDesc': '总开关。关闭后不播放提示音、不弹窗、不高亮，也不叫桌宠。',
+      'settings.sound': '提示音',
+      'settings.soundDesc': '任务完成、出错或待处理时，播放一段合成的提示音。',
+      'settings.volume': '音量',
+      'settings.volumeDesc': '提示音的音量（0–100%）。',
+      'settings.popup': '弹窗卡片',
+      'settings.popupDesc': '在屏幕右上角弹出可点击的提醒卡片，约 12 秒后自动收起。',
+      'settings.rowHighlight': '侧栏行高亮',
+      'settings.rowHighlightDesc': '给侧栏会话行加彩色底纹，并显示「已完成 / 待审查」徽标。',
+      'settings.pet': '桌宠喊话',
+      'settings.petDesc': '让 dsh-pet 桌宠跑到屏幕中间，喊出「任务已完成！」等提示（需安装 dsh-pet）。',
+      'settings.deleteTitle': '彻底删除',
+      'settings.deleteHint': '永久删除会话或工作区的入口。删除不可恢复；不会删除磁盘上的工作区文件夹。',
+      'settings.deleteEnabled': '启用彻底删除菜单',
+      'settings.deleteEnabledDesc': '在会话行和工作区的“…”菜单中显示「彻底删除会话…」和「彻底删除工作区及其会话…」。',
+      'settings.deleteNote': '彻底删除前总会先弹出确认框；任务正在运行时会被阻止。',
+      'settings.save': '保存',
+      'settings.saving': '正在保存…',
+      'settings.saved': '已保存，立即生效。',
+      'settings.reset': '恢复默认',
+      'settings.resetDone': '已恢复默认值，点“保存”后生效。',
+      'settings.loading': '正在读取配置…',
+      'settings.loadError': '读取配置失败：{message}',
+      'settings.saveError': '保存失败：{message}',
+      'settings.conflict': '配置已在别处被修改，请重试。',
+      'settings.retry': '重试',
+    }
+
+    const en = {
+      untitled: 'Untitled',
+      untitledWorkspace: 'Untitled workspace',
+      menuSession: 'Permanently delete session…',
+      menuWorkspace: 'Permanently delete workspace and its sessions…',
+      dialogSessionTitle: 'Permanently delete this session?',
+      dialogWorkspaceTitle: 'Permanently delete this workspace and its sessions?',
+      dialogSessionDescription: 'This permanently deletes the conversation in “{name}” and its stored log and cache in DSH. It cannot be undone.',
+      dialogWorkspaceDescription: 'This permanently deletes “{name}” and all {count} of its sessions from DSH. The workspace folder and files on disk are not deleted. It cannot be undone.',
+      dialogSessionNote: 'The conversation cannot be recovered.',
+      dialogWorkspaceNote: 'The workspace folder and its files on disk are not deleted.',
+      dialogWorkspaceEmpty: 'This workspace has no sessions. Only the workspace registration is removed; the workspace folder on disk is not deleted.',
+      cancel: 'Cancel',
+      close: 'Close',
+      deleting: 'Deleting…',
+      retry: 'Retry',
+      confirmSession: 'Permanently delete',
+      confirmWorkspace: 'Permanently delete workspace',
+      errorSessionActive: 'This session still has running work{detail}. Stop it before deleting.',
+      errorWorkspaceActive: 'This workspace still has {count} running session(s): {names}. Stop them before deleting.',
+      namesMore: ' and {count} more',
+      errorNotFound: 'The session or workspace could not be found. It may already have been deleted.',
+      errorPartial: 'Deletion was incomplete: {deleted} session(s) were deleted and {failed} failed. The workspace registration was kept; retry to continue.',
+      errorFailed: 'Deletion failed: {message}',
+      errorBusy: 'Deletion is still in progress. Please wait.',
+      errorLiveNotClosable: 'The live session could not be closed, so no data was deleted. Restart DeepSeek Harness and try again; if this keeps happening, the plugin may be incompatible with this version.',
+      errorUnsupportedSession: 'Only ordinary conversations can be deleted here. Subagent and side conversations cannot be deleted from this entry.',
+      errorUnsupportedBackend: 'The mounted session storage has no per-session file, so this plugin cannot safely delete it. Nothing was deleted.',
+      errorUnsafePath: 'The stored path was not a safe session directory, so this plugin refused to delete it. Nothing was deleted.',
+      errorStorage: 'Reading or removing the stored session failed. Nothing was completed; please retry.',
+      errorBadRequest: 'The request was invalid. Close this dialog and try again.',
+      errorInternal: 'An internal error occurred and the deletion did not complete. Please retry.',
+      toastSessionDeleted: 'Permanently deleted session “{name}”',
+      toastWorkspaceDeleted: 'Permanently deleted workspace “{name}” and {count} session(s)',
+      toastWorkspaceDeletedEmpty: 'Permanently deleted workspace “{name}”',
+      activeDetail: ' ({families})',
+      activeTurn: 'active turn',
+      activeSubagent: 'subagent',
+      activeJob: 'background task',
+      activeSchedule: 'scheduled reminder',
+      activeOther: 'other work',
+      'title.done': 'Task complete',
+      'title.failed': 'Task failed',
+      'title.review': 'Review needed',
+      'title.approval': 'Approval needed',
+      'title.question': 'Answer needed',
+      'badge.done': 'Done',
+      'badge.failed': 'Failed',
+      'badge.review': 'Review',
+      'badge.approval': 'Approve',
+      'badge.question': 'Answer',
+      'hint.open': 'Click to open the session',
+      'pet.done': 'Task complete!',
+      'pet.failed': 'The task failed…',
+      'pet.review': 'Ready for review!',
+      'pet.approval': 'Approval needed!',
+      'pet.question': 'Waiting for your answer!',
+      'settings.nav': 'Session toolkit',
+      'settings.lead': 'Hard delete and task alerts live in one plugin. Change the options below and click Save — changes apply immediately.',
+      'settings.alertsTitle': 'Task alerts',
+      'settings.alertsHint': 'When a task finishes or needs your attention: play a chime, show a popup card, tint the sidebar row, and send the pet to shout.',
+      'settings.master': 'Enable task alerts',
+      'settings.masterDesc': 'Master switch. Off means no chime, popup, sidebar highlight, or pet shout.',
+      'settings.sound': 'Chime',
+      'settings.soundDesc': 'Play a synthesized chime when a task completes, fails, or waits for you.',
+      'settings.volume': 'Volume',
+      'settings.volumeDesc': 'Chime volume (0–100%).',
+      'settings.popup': 'Popup card',
+      'settings.popupDesc': 'Show a clickable card in the top-right corner for about 12 seconds.',
+      'settings.rowHighlight': 'Sidebar highlight',
+      'settings.rowHighlightDesc': 'Tint the session row and show a Done / Review badge.',
+      'settings.pet': 'Desktop-pet shout',
+      'settings.petDesc': 'Send the dsh-pet companion to the screen centre to shout “Task complete!” etc. Requires dsh-pet.',
+      'settings.deleteTitle': 'Hard delete',
+      'settings.deleteHint': 'The permanent delete entry points. Deletions cannot be undone; workspace folders on disk are never deleted.',
+      'settings.deleteEnabled': 'Enable hard-delete menus',
+      'settings.deleteEnabledDesc': 'Show “Permanently delete session…” and “Permanently delete workspace and its sessions…” in the session and workspace “…” menus.',
+      'settings.deleteNote': 'Hard delete always asks for confirmation first; running work blocks deletion.',
+      'settings.save': 'Save',
+      'settings.saving': 'Saving…',
+      'settings.saved': 'Saved and active.',
+      'settings.reset': 'Reset to defaults',
+      'settings.resetDone': 'Defaults restored — click Save to apply.',
+      'settings.loading': 'Loading settings…',
+      'settings.loadError': 'Could not load settings: {message}',
+      'settings.saveError': 'Save failed: {message}',
+      'settings.conflict': 'Settings changed elsewhere. Please try again.',
+      'settings.retry': 'Retry',
+    }
+
+    /** pendingInteraction.kind -> our alert kind. Plan reviews and unknown domains use "review". */
+    function normalizePendingKind(kind) {
+      return kind === 'approval' || kind === 'question' ? kind : 'review'
+    }
+
+    const CSS = `
+/* ---------- hard-delete dialog ---------- */
+.dsh-hd-root {
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center;
+  justify-content: center; padding: max(24px, var(--dsh-frame-overlay-top, 24px)) 24px;
+  pointer-events: auto; box-sizing: border-box;
+}
+.dsh-hd-mask {
+  position: absolute; inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+  background: var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, .4));
+  backdrop-filter: var(--dsw-mask-blur, blur(2px));
+}
+.dsh-hd-dialog {
+  position: relative; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column;
+  width: min(420px, 100%); max-height: 100%; overflow: hidden;
+  border-radius: var(--dsw-radius-panel, 16px); background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-elevation-prominent, 0 12px 40px rgba(0, 0, 0, .25));
+  color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px;
+  animation: dsh-hd-enter var(--ds-transition-duration, .16s) var(--ds-ease-in-out, ease-out);
+}
+.dsh-hd-dialog:focus { outline: none; }
+@keyframes dsh-hd-enter { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dsh-hd-dialog { animation: none; } }
+.dsh-hd-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 22px 24px 8px;
+}
+.dsh-hd-title { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
+.dsh-hd-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; border: none; background: transparent; cursor: pointer;
+  border-radius: var(--dsw-radius-sm, 6px); color: var(--dsw-alias-label-secondary);
+}
+.dsh-hd-close:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+.dsh-hd-close:disabled { opacity: .4; cursor: not-allowed; }
+.dsh-hd-body { padding: 0 24px; display: flex; flex-direction: column; min-width: 0; }
+.dsh-hd-desc { margin: 0; }
+.dsh-hd-note {
+  margin: 12px 0 0; color: var(--dsw-alias-label-secondary);
+  display: flex; align-items: flex-start; gap: 8px;
+}
+.dsh-hd-note-icon { flex: none; margin-top: 3px; color: var(--dsw-alias-state-warn-primary); }
+.dsh-hd-status { margin: 12px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-hd-error {
+  margin-top: 12px; padding: 8px 12px; border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere;
+}
+.dsh-hd-error:focus { outline: none; }
+.dsh-hd-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 20px 24px 24px; }
+.dsh-hd-btn {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  height: 36px; padding: 0 14px; border-radius: var(--dsw-radius-md, 8px); border: none;
+  background: transparent; cursor: pointer; font: inherit; color: var(--dsw-alias-label-primary);
+}
+.dsh-hd-btn:disabled { opacity: .4; cursor: not-allowed; }
+.dsh-hd-btn:focus-visible, .dsh-hd-close:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px;
+}
+.dsh-hd-btn-outline {
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3);
+}
+.dsh-hd-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+.dsh-hd-btn-danger {
+  color: var(--dsw-alias-state-error-primary);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3);
+}
+.dsh-hd-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+
+/* ---------- task-alert popup cards ---------- */
+.dsh-ta-layer {
+  position: fixed; right: 16px; top: calc(16px + env(safe-area-inset-top, 0px));
+  z-index: 9000; display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+  width: min(420px, calc(100vw - 32px)); box-sizing: border-box; pointer-events: none;
+  font-family: inherit;
+}
+.dsh-ta-toast {
+  --ta-accent: #16a34a; --ta-tint: rgba(22, 163, 74, .20);
+  pointer-events: auto; position: relative; display: flex; align-items: stretch; width: 100%;
+  border-radius: 14px; overflow: hidden; box-sizing: border-box;
+  background: var(--dsw-alias-bg-layer-2, #232323); color: var(--dsw-alias-label-primary, #fff);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, .35));
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .30);
+  animation: dsh-ta-in .28s cubic-bezier(.2, .9, .3, 1);
+}
+.dsh-ta-toast::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--ta-accent); }
+.dsh-ta-toast--done { --ta-accent: #16a34a; --ta-tint: rgba(22, 163, 74, .22); }
+.dsh-ta-toast--failed { --ta-accent: #dc2626; --ta-tint: rgba(220, 38, 38, .22); }
+.dsh-ta-toast--review, .dsh-ta-toast--approval, .dsh-ta-toast--question { --ta-accent: #f59e0b; --ta-tint: rgba(245, 158, 11, .24); }
+@keyframes dsh-ta-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dsh-ta-toast { animation: none; } }
+.dsh-ta-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px;
+  padding: 13px 6px 13px 18px; border: 0; margin: 0; background: linear-gradient(90deg, var(--ta-tint), transparent 78%);
+  color: inherit; text-align: left; font: inherit; cursor: pointer; border-radius: 0;
+}
+.dsh-ta-open:hover { background: linear-gradient(90deg, var(--ta-tint), var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, .12))); }
+.dsh-ta-open:focus-visible, .dsh-ta-close:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d9fff); outline-offset: -2px; }
+.dsh-ta-icon {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 38px; height: 38px; border-radius: 50%; background: var(--ta-accent); color: #fff;
+}
+.dsh-ta-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dsh-ta-title { font-size: 16px; line-height: 22px; font-weight: 650; }
+.dsh-ta-session { font-size: 13px; line-height: 19px; color: var(--dsw-alias-label-secondary, #bbb); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.dsh-ta-hint { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-secondary, #aaa); opacity: .8; }
+.dsh-ta-close {
+  flex: none; align-self: flex-start; width: 34px; height: 34px; margin: 4px 4px 0 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 8px; background: transparent; cursor: pointer;
+  color: var(--dsw-alias-label-secondary, #bbb); font-size: 20px; line-height: 1; padding: 0;
+}
+.dsh-ta-close:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, .14)); color: var(--dsw-alias-label-primary, #fff); }
+
+/* Trailing-slot badge beside the session's time label. */
+.dsh-ta-badge {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  height: 18px; padding: 0 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; line-height: 1; letter-spacing: .02em; white-space: nowrap;
+}
+.dsh-ta-badge--done { background: #16a34a; color: #fff; }
+.dsh-ta-badge--failed { background: #dc2626; color: #fff; }
+.dsh-ta-badge--review, .dsh-ta-badge--approval, .dsh-ta-badge--question { background: #f59e0b; color: #201500; }
+
+/* Row tint: the badge sits inside the host's session row, so :has() can light
+   the whole row without touching the host component. Selected rows keep their
+   own background; the badge still marks them. */
+[role="treeitem"][data-row-key^="session:"]:has(.dsh-ta-badge--done):not([aria-selected="true"]) {
+  background: linear-gradient(90deg, rgba(22, 163, 74, .34), rgba(22, 163, 74, .08));
+  box-shadow: inset 3px 0 0 0 #16a34a;
+}
+[role="treeitem"][data-row-key^="session:"]:has(.dsh-ta-badge--failed):not([aria-selected="true"]) {
+  background: linear-gradient(90deg, rgba(220, 38, 38, .34), rgba(220, 38, 38, .08));
+  box-shadow: inset 3px 0 0 0 #dc2626;
+}
+[role="treeitem"][data-row-key^="session:"]:has(.dsh-ta-badge--review, .dsh-ta-badge--approval, .dsh-ta-badge--question):not([aria-selected="true"]) {
+  background: linear-gradient(90deg, rgba(245, 158, 11, .34), rgba(245, 158, 11, .08));
+  box-shadow: inset 3px 0 0 0 #f59e0b;
+}
+
+/* ---------- settings panel ---------- */
+.dsh-st-panel { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 780px; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
+.dsh-st-lead { margin: 0; color: var(--dsw-alias-label-secondary); }
+.dsh-st-card { border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3)); border-radius: var(--dsw-radius-lg, 12px); padding: 16px 18px; background: var(--dsw-alias-bg-layer-1, rgba(128,128,128,.06)); display: flex; flex-direction: column; gap: 4px; }
+.dsh-st-card-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.dsh-st-card-title { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; }
+.dsh-st-card-sub { margin: 0; font-size: 12.5px; line-height: 19px; color: var(--dsw-alias-label-secondary); }
+.dsh-st-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 7px 0; }
+.dsh-st-row--disabled { opacity: .55; }
+.dsh-st-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dsh-st-row-label { font-weight: 500; }
+.dsh-st-row-desc { font-size: 12.5px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-st-check { flex: none; width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.dsh-st-check:disabled { cursor: not-allowed; }
+.dsh-st-slider-wrap { flex: none; display: flex; align-items: center; gap: 10px; }
+.dsh-st-slider { width: 170px; accent-color: var(--dsw-alias-brand-primary); }
+.dsh-st-slider-value { min-width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+.dsh-st-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dsh-st-actions-spacer { flex: 1 1 auto; }
+.dsh-st-btn { height: 32px; padding: 0 14px; border-radius: var(--dsw-radius-md, 8px); border: none; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; cursor: pointer; }
+.dsh-st-btn:disabled { opacity: .4; cursor: not-allowed; }
+.dsh-st-btn-outline { box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3); }
+.dsh-st-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
+.dsh-st-btn-primary { background: var(--dsw-alias-brand-primary); color: #fff; }
+.dsh-st-btn-primary:hover:not(:disabled) { filter: brightness(1.05); }
+.dsh-st-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-st-message { font-size: 12.5px; line-height: 18px; }
+.dsh-st-message--ok { color: var(--dsw-alias-state-success-primary); }
+.dsh-st-message--error { color: var(--dsw-alias-state-error-primary); }
+.dsh-st-muted { color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 19px; margin: 2px 0 0; }
+.dsh-st-divider { height: 1px; background: var(--dsw-alias-border-l1, rgba(128,128,128,.2)); margin: 5px 0; }
+`
+
+    function replyGlyph(kind) {
+      const common = { width: 21, height: 21, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
+      if (kind === 'done') return h('svg', common, h('path', { d: 'M5 12.5l4.4 4.4L19 7.5' }))
+      if (kind === 'failed') return h('svg', common, h('path', { d: 'M8 8l8 8M16 8l-8 8' }))
+      if (kind === 'question') return h('svg', common, h('path', { d: 'M9.2 9a3 3 0 1 1 4.6 2.5c-1.1.8-1.8 1.3-1.8 2.7' }), h('path', { d: 'M12 17.6v.2' }))
+      return h('svg', common, h('path', { d: 'M12 4.2l8.6 15H3.4L12 4.2z' }), h('path', { d: 'M12 9.6v4.1' }), h('path', { d: 'M12 16.5v.2' }))
+    }
+
+    const DEFAULT_SETTINGS = Object.freeze({
+      alertsEnabled: true,
+      soundEnabled: true,
+      soundVolume: 0.5,
+      popupEnabled: true,
+      rowHighlight: true,
+      petEnabled: true,
+      deleteEnabled: true,
+    })
+
+    return {
+      inject: ['slots', 'locale', 'contextMenus', 'connection', 'sessions', 'workspaces', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'remote', 'remote.settings'],
+      apply(ctx) {
+        const t = ctx.locale.bind(NS)
+        const ts = (key, params) => String(t(key, params))
+
+        ctx.effect(() => ctx.locale.register(NS, 'zh', zh))
+        ctx.effect(() => ctx.locale.register(NS, 'en', en))
+
+        const localeSubscribe = (fn) => ctx.locale.subscribe(fn)
+        const localeGetSnapshot = () => ctx.locale.getSnapshot()
+
+        // ---------------------------------------------------------------
+        // Shared alert/config store. `config` mirrors the Host volatile
+        // Config form after a settings.describe read or settings.update.
+        // ---------------------------------------------------------------
+        const normalizeSettings = (value) => {
+          const v = value && typeof value === 'object' ? value : {}
+          const volume = typeof v.soundVolume === 'number' && Number.isFinite(v.soundVolume)
+            ? Math.min(1, Math.max(0, v.soundVolume)) : DEFAULT_SETTINGS.soundVolume
+          return {
+            alertsEnabled: v.alertsEnabled !== false,
+            soundEnabled: v.soundEnabled !== false,
+            soundVolume: volume,
+            popupEnabled: v.popupEnabled !== false,
+            rowHighlight: v.rowHighlight !== false,
+            petEnabled: v.petEnabled !== false,
+            deleteEnabled: v.deleteEnabled !== false,
+          }
+        }
+
+        let snapshot = { alerts: [], recent: {}, config: normalizeSettings(null), configMeta: null }
+        const subscribers = new Set()
+        const notify = () => {
+          for (const fn of [...subscribers]) {
+            try { fn() } catch (error) { console.warn('[session-toolkit] subscriber failed:', error) }
+          }
+        }
+        const getShot = () => snapshot
+        const subscribe = (fn) => {
+          subscribers.add(fn)
+          return () => { subscribers.delete(fn) }
+        }
+        const timers = new Set()
+        const later = (fn, ms) => {
+          const id = setTimeout(() => { timers.delete(id); fn() }, ms)
+          timers.add(id)
+          return id
+        }
+        const cancelLater = (id) => { if (id !== null) { clearTimeout(id); timers.delete(id) } }
+
+        let configRequest = null
+        const refreshConfig = () => {
+          if (configRequest !== null) return configRequest
+          const request = (async () => {
+            const response = await ctx.remote.settings.describe()
+            if (!response || response.ok !== true) {
+              throw new Error(response && response.error ? response.error.message : 'settings describe failed')
+            }
+            const view = response.value || {}
+            const spaces = Array.isArray(view.namespaces) ? view.namespaces : []
+            const space = spaces.find((item) => item.ns === CONFIG_NS_HINT)
+              || spaces.find((item) => item.value && typeof item.value === 'object' && Object.prototype.hasOwnProperty.call(item.value, 'soundVolume'))
+            if (space === undefined) {
+              throw new Error('settings namespace "session-toolkit" is not registered (is the Host plugin active?)')
+            }
+            snapshot = {
+              ...snapshot,
+              config: normalizeSettings(space.value),
+              configMeta: { ns: space.ns, revision: space.revision },
+            }
+            notify()
+            return snapshot.config
+          })()
+          configRequest = request
+          request.then(() => { if (configRequest === request) configRequest = null }, () => { if (configRequest === request) configRequest = null })
+          return request
+        }
+
+        const saveConfig = async (draft) => {
+          const normalized = normalizeSettings(draft)
+          let meta = snapshot.configMeta
+          if (meta === null) {
+            await refreshConfig()
+            meta = snapshot.configMeta
+          }
+          if (meta === null) throw new Error('settings form is not loaded')
+          const response = await ctx.remote.settings.update(meta.ns, normalized, meta.revision)
+          if (!response || response.ok !== true) {
+            const failure = response && response.error
+            if (failure && failure.code === 'settings/conflict') throw new Error(ts('settings.conflict'))
+            throw new Error(failure && failure.message ? failure.message : 'settings update failed')
+          }
+          const space = response.value
+          snapshot = {
+            ...snapshot,
+            config: normalizeSettings(space.value),
+            configMeta: { ns: space.ns, revision: space.revision },
+          }
+          notify()
+          return snapshot.config
+        }
+
+        // ---------------------------------------------------------------
+        // Alert list / row recent-flash helpers
+        // ---------------------------------------------------------------
+        let nextAlertId = 0
+        const dismissAlert = (id) => {
+          if (!snapshot.alerts.some((alert) => alert.id === id)) return
+          snapshot = { ...snapshot, alerts: snapshot.alerts.filter((alert) => alert.id !== id) }
+          notify()
+        }
+        const clearRecent = (sessionId) => {
+          if (!Object.prototype.hasOwnProperty.call(snapshot.recent, sessionId)) return
+          const rest = { ...snapshot.recent }
+          delete rest[sessionId]
+          snapshot = { ...snapshot, recent: rest }
+          notify()
+        }
+        const markRecent = (sessionId, kind) => {
+          snapshot = { ...snapshot, recent: { ...snapshot.recent, [sessionId]: { kind, at: Date.now() } } }
+          notify()
+          later(() => clearRecent(sessionId), RECENT_TTL_MS)
+        }
+        const titleOf = (sessionId) => {
+          const row = ctx.sessions.list.getSnapshot().byId[sessionId]
+          const title = row && typeof row.title === 'string' ? row.title.trim() : ''
+          return title !== '' ? title : ts('untitled')
+        }
+
+        // ---------------------------------------------------------------
+        // Sound: synthesized chimes via Web Audio (no audio asset needed).
+        // Browsers suspend AudioContext until a user gesture, so the first
+        // pointer/key interaction unlocks it; Electron usually runs at once.
+        // ---------------------------------------------------------------
+        let audioContext = null
+        const getAudioContext = () => {
+          if (audioContext !== null) return audioContext
+          const Ctor = typeof window !== 'undefined'
+            ? (window.AudioContext || window.webkitAudioContext)
+            : undefined
+          if (typeof Ctor !== 'function') return null
+          try { audioContext = new Ctor() } catch (error) { console.warn('[session-toolkit] audio unavailable:', error); return null }
+          return audioContext
+        }
+        const unlockAudio = () => {
+          const ac = getAudioContext()
+          if (ac !== null && ac.state === 'suspended') ac.resume().catch(() => {})
+        }
+        const note = (ac, freq, at, duration, volume) => {
+          const osc = ac.createOscillator()
+          const gain = ac.createGain()
+          osc.type = 'sine'
+          osc.frequency.setValueAtTime(freq, at)
+          const peak = Math.max(0.0005, volume * 0.26)
+          gain.gain.setValueAtTime(0.0001, at)
+          gain.gain.exponentialRampToValueAtTime(peak, at + 0.018)
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+          osc.connect(gain)
+          gain.connect(ac.destination)
+          osc.start(at)
+          osc.stop(at + duration + 0.05)
+        }
+        const playSound = (kind, volume) => {
+          try {
+            const ac = getAudioContext()
+            if (ac === null) return
+            const render = () => {
+              const at = ac.currentTime + 0.03
+              const tones = kind === 'done'
+                ? [[659.25, 0, 0.42], [783.99, 0.115, 0.42], [1046.5, 0.23, 0.6]]
+                : kind === 'failed'
+                  ? [[392, 0, 0.28], [311.13, 0.14, 0.28], [233.08, 0.28, 0.45]]
+                  : [[880, 0, 0.24], [880, 0.19, 0.34]]
+              for (const [freq, offset, length] of tones) note(ac, freq, at + offset, length, volume)
+            }
+            if (ac.state === 'suspended') {
+              ac.resume().then(render).catch(() => {})
+            } else {
+              render()
+            }
+          } catch (error) {
+            console.warn('[session-toolkit] could not play the chime:', error)
+          }
+        }
+
+        // ---------------------------------------------------------------
+        // Desktop pet (optional): dsh-pet's local HTTP API, same origin.
+        // ---------------------------------------------------------------
+        let petCache = null
+        const petTargets = async () => {
+          if (petCache !== null && Date.now() - petCache.at < PET_CONFIG_TTL_MS) return petCache.pets
+          const response = await fetch(PET_BASE + '/config', { cache: 'no-store' })
+          if (!response.ok) throw new Error('dsh-pet config HTTP ' + response.status)
+          const body = await response.json()
+          const pets = []
+          if (body && typeof body === 'object') {
+            for (const entryName of Object.keys(body)) {
+              const entry = body[entryName]
+              const list = entry && Array.isArray(entry.pets) ? entry.pets : []
+              for (const pet of list) {
+                if (!pet || typeof pet.id !== 'string') continue
+                const display = pet.display
+                if (display === 'desktop' || display === 'web' || display === 'both') {
+                  pets.push({ id: pet.id, surface: display })
+                }
+              }
+            }
+          }
+          petCache = { at: Date.now(), pets }
+          return pets
+        }
+        let petShoutText = null
+        let petShoutTimer = null
+        const postPet = async (path, payload) => {
+          const response = await fetch(PET_BASE + path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          })
+          if (!response.ok) throw new Error('dsh-pet HTTP ' + response.status)
+          const result = await response.json().catch(() => null)
+          if (!result || result.ok !== true) {
+            throw new Error('dsh-pet refused: ' + (result ? String(result.reason || result.message || 'unknown') : 'bad response'))
+          }
+          return result
+        }
+        const flushPetShout = async () => {
+          petShoutTimer = null
+          const text = petShoutText
+          petShoutText = null
+          if (text === null) return
+          try {
+            const pets = await petTargets()
+            if (pets.length === 0) return
+            const target = pets.find((pet) => pet.id === 'main') || pets[0]
+            const query = `?pet=${encodeURIComponent(target.id)}&surface=${encodeURIComponent(target.surface)}`
+            await postPet('/position' + query, { x: 0.5, y: 0.5, mode: 'line', duration: 900 })
+            await postPet('/broadcast' + query, { text, duration: 7000, speak: true })
+          } catch (error) {
+            console.warn('[session-toolkit] desktop pet unavailable:', error instanceof Error ? error.message : String(error))
+          }
+        }
+        const schedulePetShout = (kind) => {
+          petShoutText = ts('pet.' + kind)
+          if (petShoutTimer !== null) return
+          petShoutTimer = later(() => { void flushPetShout() }, PET_COALESCE_MS)
+        }
+
+        // ---------------------------------------------------------------
+        // Alert dispatch
+        // ---------------------------------------------------------------
+        const pushAlert = (kind, sessionId) => {
+          const config = snapshot.config
+          if (!config.alertsEnabled) return
+          if (config.popupEnabled) {
+            const alert = { id: ++nextAlertId, kind, sessionId, title: titleOf(sessionId) }
+            snapshot = { ...snapshot, alerts: [...snapshot.alerts, alert].slice(-MAX_ALERTS) }
+            notify()
+            later(() => dismissAlert(alert.id), ALERT_TTL_MS)
+          }
+          if (config.rowHighlight) markRecent(sessionId, kind)
+          if (config.soundEnabled) playSound(kind, config.soundVolume)
+          if (config.petEnabled) schedulePetShout(kind)
+        }
+
+        // ---------------------------------------------------------------
+        // Session status watcher
+        // ---------------------------------------------------------------
+        const statusService = ctx.uiSession.sessionStatus
+        const statusSubscribe = (fn) => statusService.subscribe(fn)
+        const statusGetShot = () => statusService.getSnapshot()
+
+        const toStatusMap = (table) => {
+          const map = new Map()
+          for (const [id, status] of table) {
+            map.set(id, {
+              running: status.running,
+              pendingKey: status.pendingInteraction ? status.pendingInteraction.key : undefined,
+            })
+          }
+          return map
+        }
+        let previousStatus = toStatusMap(statusService.getSnapshot())
+
+        // completionFailed on the Client status table is only true for an
+        // *unread* failed completion; the forwarded error event also marks a
+        // failure while the session is being viewed.
+        const errorAt = new Map()
+        const runStartedAt = new Map()
+        if (ctx.remote && typeof ctx.remote.$on === 'function') {
+          ctx.remote.$on('api-session/error', (sessionId) => { errorAt.set(sessionId, Date.now()) })
+          ctx.remote.$on('settings/document-updated', () => {
+            void refreshConfig().catch((error) => console.warn('[session-toolkit] settings refresh failed:', error instanceof Error ? error.message : String(error)))
+          })
+        }
+
+        const onStatusChange = () => {
+          const table = statusService.getSnapshot()
+          const next = toStatusMap(table)
+          const list = ctx.sessions.list.getSnapshot()
+          for (const [sessionId, status] of table) {
+            const before = previousStatus.get(sessionId)
+            if (before === undefined) continue
+            // Hidden subagent rows share the status table; ordinary sidebar
+            // sessions are the ones the list actually carries.
+            if (list.byId === undefined || !Object.prototype.hasOwnProperty.call(list.byId, sessionId)) continue
+            if (before.running !== true && status.running === true) runStartedAt.set(sessionId, Date.now())
+            const pendingKey = status.pendingInteraction ? status.pendingInteraction.key : undefined
+            const pendingAppeared = pendingKey !== undefined && pendingKey !== before.pendingKey
+            if (pendingAppeared) {
+              pushAlert(normalizePendingKind(status.pendingInteraction.kind), sessionId)
+            }
+            if (before.running === true && status.running === false) {
+              if (pendingAppeared) continue
+              if (status.pendingInteraction) {
+                pushAlert(normalizePendingKind(status.pendingInteraction.kind), sessionId)
+              } else {
+                const started = runStartedAt.get(sessionId) ?? 0
+                const failed = status.completionFailed || (errorAt.get(sessionId) ?? -1) >= started
+                pushAlert(failed ? 'failed' : 'done', sessionId)
+              }
+              runStartedAt.delete(sessionId)
+              errorAt.delete(sessionId)
+            }
+          }
+          previousStatus = next
+        }
+
+        ctx.effect(() => {
+          const unsubscribe = statusService.subscribe(onStatusChange)
+          return () => { unsubscribe() }
+        }, 'session-toolkit: session status watcher')
+
+        ctx.effect(() => {
+          const onFirstGesture = () => { unlockAudio() }
+          window.addEventListener('pointerdown', onFirstGesture, true)
+          window.addEventListener('keydown', onFirstGesture, true)
+          return () => {
+            window.removeEventListener('pointerdown', onFirstGesture, true)
+            window.removeEventListener('keydown', onFirstGesture, true)
+            for (const id of timers) clearTimeout(id)
+            timers.clear()
+            cancelLater(petShoutTimer)
+            if (audioContext !== null) {
+              const current = audioContext
+              audioContext = null
+              try { current.close().catch(() => {}) } catch { /* ignore */ }
+            }
+          }
+        }, 'session-toolkit: audio unlock and timers')
+
+        // Load the saved volatile Config form once at startup. The settings
+        // descriptor can arrive a moment after the client plugin; retry once.
+        const initialConfigLoad = refreshConfig().catch((error) => {
+          console.warn('[session-toolkit] could not read settings:', error instanceof Error ? error.message : String(error))
+          later(() => { void refreshConfig().catch(() => {}) }, 2000)
+        })
+
+        // ---------------------------------------------------------------
+        // Hard-delete dialog state and helpers
+        // ---------------------------------------------------------------
+        let dialogSnapshot = { request: null, busy: false, error: null }
+        const dialogSubscribers = new Set()
+        const dialogGetSnapshot = () => dialogSnapshot
+        const dialogSubscribe = (listener) => {
+          dialogSubscribers.add(listener)
+          return () => { dialogSubscribers.delete(listener) }
+        }
+        const dialogSetSnapshot = (next) => {
+          dialogSnapshot = next
+          for (const listener of [...dialogSubscribers]) listener()
+        }
+
+        const requestForSession = (target) => {
+          const workspaceId = ctx.workspaces.list.getSnapshot().items
+            .find((item) => item.sessionIds.includes(target.sessionId))?.workspaceId
+          return {
+            kind: 'session',
+            id: target.sessionId,
+            title: target.displayTitle || ts('untitled'),
+            workspaceId,
+          }
+        }
+        const requestForWorkspace = (target) => {
+          const workspace = ctx.workspaces.list.getSnapshot().items
+            .find((item) => item.workspaceId === target.workspaceId)
+          const sessionIds = workspace === undefined ? [] : [...workspace.sessionIds]
+          return {
+            kind: 'workspace',
+            id: target.workspaceId,
+            title: target.displayTitle || ts('untitledWorkspace'),
+            count: sessionIds.length,
+            totalCount: sessionIds.length,
+            sessionIds,
+          }
+        }
+        const openDialog = (request) => {
+          if (dialogSnapshot.busy) return
+          dialogSetSnapshot({ request, busy: false, error: null })
+        }
+        const closeDialog = () => {
+          if (dialogGetSnapshot().busy) return
+          dialogSetSnapshot({ request: null, busy: false, error: null })
+        }
+
+        const ACTIVITY_KEYS = {
+          turn: 'activeTurn',
+          subagent: 'activeSubagent',
+          job: 'activeJob',
+          schedule: 'activeSchedule',
+        }
+        const activityText = (families) => (Array.isArray(families) ? families : [])
+          .map((family) => ts(ACTIVITY_KEYS[family] || 'activeOther')).join('、')
+
+        const describeFailure = (failure) => {
+          if (!failure) return ts('errorFailed', { message: 'unknown' })
+          const details = failure.details || {}
+          switch (failure.code) {
+            case 'session-toolkit/session-active': {
+              const families = activityText(details.families)
+              return ts('errorSessionActive', { detail: families === '' ? '' : ts('activeDetail', { families }) })
+            }
+            case 'session-toolkit/workspace-active': {
+              const ids = Array.isArray(details.sessionIds) ? details.sessionIds : []
+              const byId = ctx.sessions.list.getSnapshot().byId || {}
+              const names = ids.slice(0, 3).map((id) => byId[id]?.title || ts('untitled')).join('、')
+              const suffix = ids.length > 3 ? ts('namesMore', { count: String(ids.length - 3) }) : ''
+              return ts('errorWorkspaceActive', { count: String(details.count ?? ids.length), names: names + suffix })
+            }
+            case 'session-toolkit/not-found':
+            case 'session-toolkit/workspace-not-found':
+              return ts('errorNotFound')
+            case 'session-toolkit/partial':
+              return ts('errorPartial', {
+                deleted: String((details.deleted || []).length),
+                failed: String((details.failed || []).length),
+              })
+            case 'session-toolkit/live-not-closable':
+              return ts('errorLiveNotClosable')
+            case 'session-toolkit/unsupported-session':
+              return ts('errorUnsupportedSession')
+            case 'session-toolkit/unsupported-backend':
+              return ts('errorUnsupportedBackend')
+            case 'session-toolkit/unsafe-path':
+              return ts('errorUnsafePath')
+            case 'session-toolkit/storage':
+              return ts('errorStorage')
+            case 'session-toolkit/bad-request':
+              return ts('errorBadRequest')
+            case 'session-toolkit/internal':
+              return ts('errorInternal')
+            default:
+              return ts('errorFailed', { message: failure.message || String(failure.code || 'unknown') })
+          }
+        }
+
+        const runConfirm = async () => {
+          const current = dialogGetSnapshot()
+          const request = current.request
+          if (request === null || current.busy) return
+          dialogSetSnapshot({ ...current, busy: true, error: null })
+
+          const list = ctx.sessions.list.getSnapshot()
+          const mainId = Object.values(list.byId || {})
+            .find((row) => ((row.retainedBy && row.retainedBy.mainView) || 0) > 0)?.sessionId
+          const wasMain = request.kind === 'session'
+            ? mainId === request.id
+            : Array.isArray(request.sessionIds) && request.sessionIds.includes(mainId)
+
+          try {
+            const payload = request.kind === 'session'
+              ? { sessionId: request.id }
+              : { workspaceId: request.id }
+            const endpoint = request.kind === 'session' ? 'delete-session' : 'delete-workspace'
+            const result = await ctx.connection.rpc.call(CHANNEL, endpoint, payload, undefined)
+            if (!result || result.ok !== true) {
+              const latest = dialogGetSnapshot()
+              const failure = result && result.error
+              let nextRequest = latest.request
+              if (nextRequest !== null && nextRequest.kind === 'workspace' && failure && failure.code === 'session-toolkit/partial') {
+                const details = failure.details || {}
+                const remaining = Array.isArray(details.remaining) ? details.remaining : []
+                nextRequest = { ...nextRequest, count: remaining.length, sessionIds: remaining }
+              }
+              // Keep the dialog open to show the failure and the narrowed retry target.
+              dialogSetSnapshot({ ...latest, request: nextRequest, busy: false, error: describeFailure(failure) })
+              return
+            }
+
+            // Reload the authoritative catalogue after the Host changed durable state.
+            try { await ctx.sessions.refresh() } catch (error) { console.warn('[session-toolkit] session list refresh failed:', error) }
+            dialogSetSnapshot({ request: null, busy: false, error: null })
+
+            try {
+              if (request.kind === 'session') {
+                ctx.contextMenus.notify(ts('toastSessionDeleted', { name: request.title }), true)
+              } else if (request.count === 0) {
+                ctx.contextMenus.notify(ts('toastWorkspaceDeletedEmpty', { name: request.title }), true)
+              } else {
+                const total = request.totalCount === undefined ? request.count : request.totalCount
+                ctx.contextMenus.notify(ts('toastWorkspaceDeleted', { name: request.title, count: String(total) }), true)
+              }
+            } catch (error) {
+              console.warn('[session-toolkit] success notice failed:', error)
+            }
+
+            if (wasMain) {
+              // The current view's Session is gone. Open a fresh blank Session in
+              // the same Workspace when known; otherwise let navigation pick one.
+              try {
+                if (request.kind === 'session' && request.workspaceId !== undefined) {
+                  ctx.uiWorkspace.startSession(request.workspaceId)
+                } else {
+                  ctx.uiWorkspace.startSession()
+                }
+              } catch (error) {
+                console.warn('[session-toolkit] navigation after delete failed:', error)
+              }
+            }
+          } catch (error) {
+            dialogSetSnapshot({
+              ...dialogGetSnapshot(),
+              busy: false,
+              error: ts('errorFailed', { message: error instanceof Error ? error.message : String(error) }),
+            })
+          }
+        }
+
+        // ---------------------------------------------------------------
+        // Components
+        // ---------------------------------------------------------------
+        function TrashIcon(props) {
+          const size = (props && props.size) || 16
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('path', { d: 'M4 7h16' }),
+          h('path', { d: 'M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2' }),
+          h('path', { d: 'M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12' }),
+          h('path', { d: 'M10 11v5M14 11v5' }))
+        }
+
+        function CloseIcon() {
+          return h('svg', {
+            width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true,
+          }, h('path', { d: 'M3.5 3.5l9 9M12.5 3.5l-9 9' }))
+        }
+
+        function WarningIcon() {
+          return h('svg', {
+            width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('path', { d: 'M8 1.8l6.4 11.2H1.6L8 1.8z' }),
+          h('path', { d: 'M8 6.2v3.4M8 11.6v.2' }))
+        }
+
+        function ConfirmDialog() {
+          const state = React.useSyncExternalStore(dialogSubscribe, dialogGetSnapshot, dialogGetSnapshot)
+          const request = state.request
+          const dialogRef = React.useRef(null)
+          const restoreRef = React.useRef(null)
+          const open = request !== null
+
+          React.useEffect(() => {
+            if (!open) return
+            restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            const dialog = dialogRef.current
+            if (dialog !== null) {
+              const cancel = dialog.querySelector('.dsh-hd-btn-outline')
+              if (cancel instanceof HTMLElement) cancel.focus()
+              else dialog.focus()
+            }
+            const onKeyDown = (event) => {
+              if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return
+              if (event.key === 'Escape' && !event.shiftKey) {
+                event.preventDefault()
+                if (!event.repeat) closeDialog()
+                return
+              }
+              if (event.key !== 'Tab') return
+              const root = dialogRef.current
+              if (root === null) return
+              const items = [...root.querySelectorAll('button:not(:disabled)')]
+              if (items.length === 0) { event.preventDefault(); return }
+              const first = items[0]
+              const last = items[items.length - 1]
+              const active = document.activeElement
+              const atEdge = event.shiftKey ? active === first : active === last
+              if (!root.contains(active) || atEdge) {
+                event.preventDefault()
+                ;(event.shiftKey ? last : first).focus()
+              }
+            }
+            document.addEventListener('keydown', onKeyDown)
+            return () => {
+              document.removeEventListener('keydown', onKeyDown)
+              const previous = restoreRef.current
+              restoreRef.current = null
+              if (previous instanceof HTMLElement && previous.isConnected) {
+                try { previous.focus({ preventScroll: true }) } catch { /* ignore */ }
+              }
+            }
+          }, [open])
+
+          // While busy every button is disabled: keep focus on the dialog itself
+          // so keyboard users are not dropped onto the page behind the mask.
+          React.useEffect(() => {
+            if (state.busy && dialogRef.current !== null) dialogRef.current.focus()
+          }, [state.busy])
+
+          // On failure, move focus to the explanation the user must act on.
+          React.useEffect(() => {
+            if (state.error === null || dialogRef.current === null) return
+            const alert = dialogRef.current.querySelector('.dsh-hd-error')
+            if (alert instanceof HTMLElement) alert.focus()
+          }, [state.error])
+
+          if (!open) return null
+
+          const isSession = request.kind === 'session'
+          const title = isSession ? ts('dialogSessionTitle') : ts('dialogWorkspaceTitle')
+          let description
+          if (isSession) description = ts('dialogSessionDescription', { name: request.title })
+          else if (request.count === 0) description = ts('dialogWorkspaceEmpty')
+          else description = ts('dialogWorkspaceDescription', { name: request.title, count: String(request.count) })
+          const note = isSession ? ts('dialogSessionNote') : (request.count === 0 ? '' : ts('dialogWorkspaceNote'))
+          const confirmLabel = state.error !== null
+            ? ts('retry')
+            : (isSession ? ts('confirmSession') : ts('confirmWorkspace'))
+
+          return createPortal(
+            h('div', { className: 'dsh-hd-root', role: 'presentation' },
+              h('div', { className: 'dsh-hd-mask', 'aria-hidden': 'true', onClick: closeDialog }),
+              h('div', {
+                ref: dialogRef, className: 'dsh-hd-dialog', tabIndex: -1, role: 'dialog',
+                'aria-modal': 'true', 'aria-labelledby': 'dsh-hd-title',
+                'aria-busy': state.busy,
+              },
+                h('div', { className: 'dsh-hd-header' },
+                  h('h2', { id: 'dsh-hd-title', className: 'dsh-hd-title' }, title),
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-close', 'aria-label': ts('close'),
+                    onClick: closeDialog, disabled: state.busy,
+                  }, h(CloseIcon)),
+                ),
+                h('div', { className: 'dsh-hd-body' },
+                  h('p', { className: 'dsh-hd-desc' }, description),
+                  note !== '' && h('p', { className: 'dsh-hd-note' },
+                    h('span', { className: 'dsh-hd-note-icon' }, h(WarningIcon)),
+                    h('span', null, note),
+                  ),
+                  state.busy && h('p', { className: 'dsh-hd-status', role: 'status' }, ts('deleting')),
+                  state.error !== null && h('div', {
+                    className: 'dsh-hd-error', role: 'alert', tabIndex: -1,
+                  }, state.error),
+                ),
+                h('div', { className: 'dsh-hd-footer' },
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-outline',
+                    onClick: closeDialog, disabled: state.busy,
+                  }, ts('cancel')),
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-danger',
+                    onClick: () => { void runConfirm() }, disabled: state.busy,
+                  }, state.busy ? ts('deleting') : confirmLabel),
+                ),
+              ),
+            ),
+            document.body,
+          )
+        }
+
+        function AlertOverlay() {
+          React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
+          const state = React.useSyncExternalStore(subscribe, getShot, getShot)
+          const openSession = (sessionId) => {
+            try {
+              ctx.uiWorkspace.openSession(sessionId)
+            } catch (error) {
+              console.warn('[session-toolkit] could not open the session:', error)
+            }
+          }
+          return createPortal([
+            h('style', { key: 'style' }, CSS),
+            h('div', { key: 'layer', className: 'dsh-ta-layer' },
+              state.alerts.map((alert) => h('div', {
+                key: alert.id,
+                className: 'dsh-ta-toast dsh-ta-toast--' + alert.kind,
+                role: 'alert',
+              },
+                h('button', {
+                  type: 'button', className: 'dsh-ta-open',
+                  onClick: () => { openSession(alert.sessionId); dismissAlert(alert.id) },
+                },
+                  h('span', { className: 'dsh-ta-icon' }, replyGlyph(alert.kind)),
+                  h('span', { className: 'dsh-ta-text' },
+                    h('span', { className: 'dsh-ta-title' }, ts('title.' + alert.kind)),
+                    h('span', { className: 'dsh-ta-session' }, alert.title),
+                    h('span', { className: 'dsh-ta-hint' }, ts('hint.open')),
+                  ),
+                ),
+                h('button', {
+                  type: 'button', className: 'dsh-ta-close', 'aria-label': ts('close'),
+                  onClick: () => { dismissAlert(alert.id) },
+                }, '×'),
+              )),
+            ),
+          ], document.body)
+        }
+
+        function RowBadge({ sessionId }) {
+          const state = React.useSyncExternalStore(subscribe, getShot, getShot)
+          const table = React.useSyncExternalStore(statusSubscribe, statusGetShot, statusGetShot)
+          if (!state.config.alertsEnabled || !state.config.rowHighlight) return null
+          const status = table.get(sessionId)
+          const recent = state.recent[sessionId]
+          let kind = null
+          if (status !== undefined && status.pendingInteraction) kind = normalizePendingKind(status.pendingInteraction.kind)
+          else if (status !== undefined && status.completionUnread) kind = status.completionFailed ? 'failed' : 'done'
+          else if (recent !== undefined) kind = recent.kind
+          if (kind === null) return null
+          return h('span', {
+            className: 'dsh-ta-badge dsh-ta-badge--' + kind,
+            title: ts('title.' + kind),
+          }, ts('badge.' + kind))
+        }
+
+        function ToggleRow({ label, desc, checked, disabled, onChange }) {
+          return h('label', { className: 'dsh-st-row' + (disabled ? ' dsh-st-row--disabled' : '') },
+            h('span', { className: 'dsh-st-row-text' },
+              h('span', { className: 'dsh-st-row-label' }, label),
+              desc ? h('span', { className: 'dsh-st-row-desc' }, desc) : null,
+            ),
+            h('input', {
+              type: 'checkbox', className: 'dsh-st-check', checked: Boolean(checked), disabled: Boolean(disabled),
+              onChange: (event) => { onChange(event.target.checked) },
+            }),
+          )
+        }
+
+        function SliderRow({ label, desc, value, disabled, onChange }) {
+          return h('div', { className: 'dsh-st-row' + (disabled ? ' dsh-st-row--disabled' : '') },
+            h('span', { className: 'dsh-st-row-text' },
+              h('span', { className: 'dsh-st-row-label' }, label),
+              desc ? h('span', { className: 'dsh-st-row-desc' }, desc) : null,
+            ),
+            h('span', { className: 'dsh-st-slider-wrap' },
+              h('input', {
+                type: 'range', className: 'dsh-st-slider', min: 0, max: 100, step: 5,
+                value: Math.round(value * 100), disabled: Boolean(disabled),
+                'aria-label': label,
+                onChange: (event) => { onChange(Number(event.target.value) / 100) },
+              }),
+              h('span', { className: 'dsh-st-slider-value' }, Math.round(value * 100) + '%'),
+            ),
+          )
+        }
+
+        function SettingsPanel() {
+          React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
+          const state = React.useSyncExternalStore(subscribe, getShot, getShot)
+          const [draft, setDraft] = React.useState(null)
+          const [loading, setLoading] = React.useState(true)
+          const [saving, setSaving] = React.useState(false)
+          const [loadError, setLoadError] = React.useState(null)
+          const [message, setMessage] = React.useState(null)
+
+          const loadFromHost = () => {
+            setLoading(true); setLoadError(null); setMessage(null)
+            refreshConfig().then((cfg) => {
+              setDraft({ ...cfg }); setLoading(false)
+            }).catch((error) => {
+              setLoadError(error instanceof Error ? error.message : String(error)); setLoading(false)
+            })
+          }
+
+          React.useEffect(() => { loadFromHost() }, [])
+
+          const update = (key, value) => {
+            setDraft((prev) => prev === null ? prev : { ...prev, [key]: value })
+            setMessage(null)
+          }
+
+          const onSave = async () => {
+            if (draft === null || saving) return
+            setSaving(true); setMessage(null)
+            try {
+              const saved = await saveConfig(draft)
+              setDraft({ ...saved })
+              setMessage({ kind: 'ok', text: ts('settings.saved') })
+            } catch (error) {
+              setMessage({ kind: 'error', text: ts('settings.saveError', { message: error instanceof Error ? error.message : String(error) }) })
+            } finally { setSaving(false) }
+          }
+
+          if (loading) return h('div', { className: 'dsh-st-panel' }, h('p', { className: 'dsh-st-lead', role: 'status' }, ts('settings.loading')))
+          if (loadError !== null || draft === null) {
+            return h('div', { className: 'dsh-st-panel' },
+              h('p', { className: 'dsh-st-message dsh-st-message--error', role: 'alert' }, ts('settings.loadError', { message: loadError || 'unknown' })),
+              h('div', { className: 'dsh-st-actions' },
+                h('button', { type: 'button', className: 'dsh-st-btn dsh-st-btn-outline', onClick: loadFromHost }, ts('settings.retry')),
+              ),
+            )
+          }
+
+          const config = state.config
+          const dirty = JSON.stringify(draft) !== JSON.stringify(config)
+          const alertsOff = !draft.alertsEnabled
+          const soundOff = alertsOff || !draft.soundEnabled
+
+          return h('div', { className: 'dsh-st-panel' },
+            h('p', { className: 'dsh-st-lead' }, ts('settings.lead')),
+
+            h('section', { className: 'dsh-st-card' },
+              h('div', { className: 'dsh-st-card-head' },
+                h('h3', { className: 'dsh-st-card-title' }, ts('settings.alertsTitle')),
+                h('p', { className: 'dsh-st-card-sub' }, ts('settings.alertsHint')),
+              ),
+              h(ToggleRow, {
+                label: ts('settings.master'), desc: ts('settings.masterDesc'),
+                checked: draft.alertsEnabled, disabled: saving,
+                onChange: (checked) => update('alertsEnabled', checked),
+              }),
+              h('div', { className: 'dsh-st-divider' }),
+              h(ToggleRow, {
+                label: ts('settings.sound'), desc: ts('settings.soundDesc'),
+                checked: draft.soundEnabled, disabled: alertsOff || saving,
+                onChange: (checked) => update('soundEnabled', checked),
+              }),
+              h(SliderRow, {
+                label: ts('settings.volume'), desc: ts('settings.volumeDesc'),
+                value: draft.soundVolume, disabled: soundOff || saving,
+                onChange: (value) => update('soundVolume', value),
+              }),
+              h(ToggleRow, {
+                label: ts('settings.popup'), desc: ts('settings.popupDesc'),
+                checked: draft.popupEnabled, disabled: alertsOff || saving,
+                onChange: (checked) => update('popupEnabled', checked),
+              }),
+              h(ToggleRow, {
+                label: ts('settings.rowHighlight'), desc: ts('settings.rowHighlightDesc'),
+                checked: draft.rowHighlight, disabled: alertsOff || saving,
+                onChange: (checked) => update('rowHighlight', checked),
+              }),
+              h(ToggleRow, {
+                label: ts('settings.pet'), desc: ts('settings.petDesc'),
+                checked: draft.petEnabled, disabled: alertsOff || saving,
+                onChange: (checked) => update('petEnabled', checked),
+              }),
+            ),
+
+            h('section', { className: 'dsh-st-card' },
+              h('div', { className: 'dsh-st-card-head' },
+                h('h3', { className: 'dsh-st-card-title' }, ts('settings.deleteTitle')),
+                h('p', { className: 'dsh-st-card-sub' }, ts('settings.deleteHint')),
+              ),
+              h(ToggleRow, {
+                label: ts('settings.deleteEnabled'), desc: ts('settings.deleteEnabledDesc'),
+                checked: draft.deleteEnabled, disabled: saving,
+                onChange: (checked) => update('deleteEnabled', checked),
+              }),
+              h('p', { className: 'dsh-st-muted' }, ts('settings.deleteNote')),
+            ),
+
+            h('div', { className: 'dsh-st-actions' },
+              h('button', {
+                type: 'button', className: 'dsh-st-btn dsh-st-btn-outline', disabled: saving,
+                onClick: () => { setDraft({ ...DEFAULT_SETTINGS }); setMessage({ kind: 'ok', text: ts('settings.resetDone') }) },
+              }, ts('settings.reset')),
+              message !== null && h('span', {
+                className: 'dsh-st-message ' + (message.kind === 'error' ? 'dsh-st-message--error' : 'dsh-st-message--ok'),
+                role: 'status',
+              }, message.text),
+              h('span', { className: 'dsh-st-actions-spacer' }),
+              h('button', {
+                type: 'button', className: 'dsh-st-btn dsh-st-btn-primary',
+                disabled: saving || !dirty, onClick: () => { void onSave() },
+              }, saving ? ts('settings.saving') : ts('settings.save')),
+            ),
+          )
+        }
+
+        // ---------------------------------------------------------------
+        // Slot / menu registrations
+        // ---------------------------------------------------------------
+        ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+          name: 'contextMenu.icon', key: 'session-toolkit.trash',
+        }, TrashIcon))
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'session-toolkit.confirm', order: 9000,
+        }, ConfirmDialog))
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'session-toolkit.alerts', order: 9000,
+        }, AlertOverlay))
+
+        ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+          name: 'sidebar.session.row.trailing', id: 'session-toolkit.row-badge', order: 10,
+        }, RowBadge))
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section', id: 'session-toolkit', order: 45, label: () => ts('settings.nav'),
+        }, SettingsPanel))
+
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config', key: '@local/dsh-session-toolkit',
+        }, SettingsPanel))
+
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'session-toolkit.delete.session', target: 'session', order: 700,
+          resolve: (target) => snapshot.config.deleteEnabled ? [{
+            id: 'delete-permanently',
+            label: ts('menuSession'),
+            icon: { key: 'session-toolkit.trash' },
+            danger: true,
+            afterContent: true,
+            separatorBefore: true,
+            run: () => { openDialog(requestForSession(target)) },
+          }] : [],
+        }), 'session-toolkit: session menu action')
+
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'session-toolkit.delete.workspace', target: 'workspace', order: 400,
+          resolve: (target) => snapshot.config.deleteEnabled ? [{
+            id: 'delete-permanently',
+            label: ts('menuWorkspace'),
+            icon: { key: 'session-toolkit.trash' },
+            danger: true,
+            separatorBefore: true,
+            run: () => { openDialog(requestForWorkspace(target)) },
+          }] : [],
+        }), 'session-toolkit: workspace menu action')
+      },
+    }
+  },
+})

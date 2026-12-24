@@ -1,0 +1,3 @@
+- insert:
+    - id: session-toolkit
+      name: '@local/dsh-session-toolkit'
