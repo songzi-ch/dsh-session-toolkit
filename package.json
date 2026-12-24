@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-toolkit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Session toolkit for DeepSeek Harness: permanent session/workspace deletion, completion alerts, sidebar highlights, a popup card, a desktop-pet shout, and a visual settings panel.",
   "type": "module",

@@ -113,6 +113,26 @@ window.__ModuleLoader__.load({
       'settings.saveError': '保存失败：{message}',
       'settings.conflict': '配置已在别处被修改，请重试。',
       'settings.retry': '重试',
+      menuMove: '移动到工作区…',
+      moveTitle: '移动到工作区',
+      moveDesc: '选择会话要归入的工作区。会话按创建时的工作目录归组，所以只有目录一致的工作区才能接收它。',
+      moveCwd: '会话的工作目录：{path}',
+      moveNoCwdText: '未记录',
+      moveCurrent: '当前',
+      moveMismatch: '目录不匹配',
+      moveMatched: '可归入',
+      moveConfirm: '移动到这里',
+      moveMoving: '正在移动…',
+      moveLoading: '正在读取可用工作区…',
+      moveNone: '没有可用的工作区。先在侧栏添加工作区，再回来移动。',
+      moveAllMatched: '没有目录一致的其它工作区。要让会话进入别的项目，只能在那个目录里新建会话。',
+      moveLoadError: '读取工作区失败：{message}',
+      moveError: '移动失败：{message}',
+      moveCwdMismatch: '这个会话的工作目录与所选工作区不一致，无法移动。',
+      moveCwdMissing: '这个会话的工作目录不存在或没有记录，无法归入项目。',
+      moveUnsupported: '只能移动普通会话。',
+      moveToast: '已把会话移动到“{name}”',
+      moveAlready: '这个会话已经在该工作区中。',
     }
 
     const en = {
@@ -203,6 +223,26 @@ window.__ModuleLoader__.load({
       'settings.saveError': 'Save failed: {message}',
       'settings.conflict': 'Settings changed elsewhere. Please try again.',
       'settings.retry': 'Retry',
+      menuMove: 'Move to workspace…',
+      moveTitle: 'Move to workspace',
+      moveDesc: 'Choose the workspace this session should join. A session is grouped by its recorded working directory, so only a workspace with the same directory can receive it.',
+      moveCwd: 'Session working directory: {path}',
+      moveNoCwdText: 'Not recorded',
+      moveCurrent: 'Current',
+      moveMismatch: 'Different directory',
+      moveMatched: 'Available',
+      moveConfirm: 'Move here',
+      moveMoving: 'Moving…',
+      moveLoading: 'Loading workspaces…',
+      moveNone: 'No workspaces are available. Add a workspace in the sidebar first, then try again.',
+      moveAllMatched: 'No other workspace has the same directory. To place a chat in another project, start a new session in that project.',
+      moveLoadError: 'Could not load workspaces: {message}',
+      moveError: 'Move failed: {message}',
+      moveCwdMismatch: 'This session’s working directory does not match the selected workspace, so it cannot be moved.',
+      moveCwdMissing: 'This session has no working directory recorded (or the directory is gone), so it cannot be grouped.',
+      moveUnsupported: 'Only ordinary conversations can be moved.',
+      moveToast: 'Moved the session to “{name}”',
+      moveAlready: 'This session is already in that workspace.',
     }
 
     /** pendingInteraction.kind -> our alert kind. Plan reviews and unknown domains use "review". */
@@ -380,6 +420,25 @@ window.__ModuleLoader__.load({
 .dsh-st-message--error { color: var(--dsw-alias-state-error-primary); }
 .dsh-st-muted { color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 19px; margin: 2px 0 0; }
 .dsh-st-divider { height: 1px; background: var(--dsw-alias-border-l1, rgba(128,128,128,.2)); margin: 5px 0; }
+
+/* ---------- move-to-workspace dialog ---------- */
+.dsh-mv-cwd { margin: 10px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-mv-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 250px; overflow-y: auto; padding-right: 2px; }
+.dsh-mv-item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.28)); background: transparent; cursor: pointer; box-sizing: border-box; }
+.dsh-mv-item:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.1)); }
+.dsh-mv-item.selected { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary); }
+.dsh-mv-item.disabled { opacity: .58; cursor: not-allowed; }
+.dsh-mv-item.disabled:hover { background: transparent; }
+.dsh-mv-item input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); cursor: inherit; }
+.dsh-mv-item-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dsh-mv-name { font-weight: 500; overflow-wrap: anywhere; }
+.dsh-mv-path { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.dsh-mv-tag { flex: none; align-self: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; line-height: 17px; white-space: nowrap; background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15)); color: var(--dsw-alias-label-secondary); }
+.dsh-mv-tag--ok { background: rgba(22, 163, 74, .16); color: var(--dsw-alias-state-success-primary, #16a34a); }
+.dsh-mv-tag--current { background: rgba(59, 130, 246, .16); color: var(--dsw-alias-brand-primary); }
+.dsh-hd-btn-primary { background: var(--dsw-alias-brand-primary); color: #fff; }
+.dsh-hd-btn-primary:hover:not(:disabled) { filter: brightness(1.05); }
+.dsh-hd-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 `
 
     function replyGlyph(kind) {
@@ -930,6 +989,101 @@ window.__ModuleLoader__.load({
         }
 
         // ---------------------------------------------------------------
+        // Move-to-workspace dialog state
+        // ---------------------------------------------------------------
+        let moveSnapshot = { open: false, sessionId: null, title: '', loading: false, data: null, selected: null, busy: false, error: null }
+        const moveSubscribers = new Set()
+        const moveGetSnapshot = () => moveSnapshot
+        const moveSubscribe = (listener) => {
+          moveSubscribers.add(listener)
+          return () => { moveSubscribers.delete(listener) }
+        }
+        const moveSetSnapshot = (next) => {
+          moveSnapshot = next
+          for (const listener of [...moveSubscribers]) listener()
+        }
+
+        const moveFailureMessage = (failure) => {
+          switch (failure && failure.code) {
+            case 'session-toolkit/cwd-mismatch': return ts('moveCwdMismatch')
+            case 'session-toolkit/cwd-missing': return ts('moveCwdMissing')
+            case 'session-toolkit/unsupported-session': return ts('moveUnsupported')
+            case 'session-toolkit/not-found':
+            case 'session-toolkit/workspace-not-found': return ts('errorNotFound')
+            default: return ts('moveError', { message: failure && failure.message ? failure.message : 'unknown' })
+          }
+        }
+
+        const runMoveOptions = (sessionId) => {
+          void ctx.connection.rpc.call(CHANNEL, 'move-options', { sessionId }, undefined).then((result) => {
+            if (!moveSnapshot.open || moveSnapshot.sessionId !== sessionId) return
+            if (!result || result.ok !== true) {
+              moveSetSnapshot({
+                ...moveSnapshot, loading: false,
+                error: ts('moveLoadError', { message: result && result.error ? result.error.message : 'unknown' }),
+              })
+              return
+            }
+            const data = result.value
+            const workspaces = Array.isArray(data.workspaces) ? data.workspaces : []
+            const first = workspaces.find((item) => item.matches && !item.current)
+            moveSetSnapshot({
+              ...moveSnapshot, loading: false, data: { ...data, workspaces },
+              selected: first ? first.workspaceId : null,
+            })
+          }).catch((error) => {
+            if (!moveSnapshot.open || moveSnapshot.sessionId !== sessionId) return
+            moveSetSnapshot({
+              ...moveSnapshot, loading: false,
+              error: ts('moveLoadError', { message: error instanceof Error ? error.message : String(error) }),
+            })
+          })
+        }
+
+        const moveOpen = (target) => {
+          moveSetSnapshot({
+            open: true, sessionId: target.sessionId, title: target.displayTitle || ts('untitled'),
+            loading: true, data: null, selected: null, busy: false, error: null,
+          })
+          runMoveOptions(target.sessionId)
+        }
+
+        const moveClose = () => {
+          if (moveSnapshot.busy) return
+          moveSetSnapshot({ ...moveSnapshot, open: false, data: null, selected: null, loading: false, error: null })
+        }
+
+        const moveConfirm = async () => {
+          const current = moveSnapshot
+          if (!current.open || current.busy || current.loading || current.selected === null) return
+          moveSetSnapshot({ ...current, busy: true, error: null })
+          try {
+            const result = await ctx.connection.rpc.call(CHANNEL, 'move-session', {
+              sessionId: current.sessionId, workspaceId: current.selected,
+            }, undefined)
+            if (!result || result.ok !== true) {
+              if (moveSnapshot.open && moveSnapshot.sessionId === current.sessionId) {
+                moveSetSnapshot({ ...moveSnapshot, busy: false, error: moveFailureMessage(result && result.error) })
+              }
+              return
+            }
+            const moved = result.value
+            if (moveSnapshot.open && moveSnapshot.sessionId === current.sessionId) {
+              moveSetSnapshot({ ...moveSnapshot, open: false, busy: false, data: null, selected: null, error: null })
+            }
+            try { await ctx.sessions.refresh() } catch (error) { console.warn('[session-toolkit] session list refresh after move failed:', error) }
+            ctx.contextMenus.notify(moved && moved.already ? ts('moveAlready') : ts('moveToast', { name: (moved && moved.title) || current.title }), true)
+          } catch (error) {
+            if (moveSnapshot.open && moveSnapshot.sessionId === current.sessionId) {
+              moveSetSnapshot({
+                ...moveSnapshot, busy: false,
+                error: ts('moveError', { message: error instanceof Error ? error.message : String(error) }),
+              })
+            }
+          }
+        }
+
+        // ---------------------------------------------------------------
         // Components
         // ---------------------------------------------------------------
         function TrashIcon(props) {
@@ -942,6 +1096,16 @@ window.__ModuleLoader__.load({
           h('path', { d: 'M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2' }),
           h('path', { d: 'M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12' }),
           h('path', { d: 'M10 11v5M14 11v5' }))
+        }
+
+        function MoveIcon(props) {
+          const size = (props && props.size) || 16
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('path', { d: 'M3 7.5A1.5 1.5 0 0 1 4.5 6h5l2 2.2h8a1.5 1.5 0 0 1 1.5 1.5v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-11z' }),
+          h('path', { d: 'M12 11.5v5.5M9.5 14.5L12 17l2.5-2.5' }))
         }
 
         function CloseIcon() {
@@ -1069,6 +1233,138 @@ window.__ModuleLoader__.load({
                     type: 'button', className: 'dsh-hd-btn dsh-hd-btn-danger',
                     onClick: () => { void runConfirm() }, disabled: state.busy,
                   }, state.busy ? ts('deleting') : confirmLabel),
+                ),
+              ),
+            ),
+            document.body,
+          )
+        }
+
+        function MoveDialog() {
+          React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
+          const state = React.useSyncExternalStore(moveSubscribe, moveGetSnapshot, moveGetSnapshot)
+          const dialogRef = React.useRef(null)
+          const restoreRef = React.useRef(null)
+          const open = state.open
+
+          React.useEffect(() => {
+            if (!open) return
+            restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            const dialog = dialogRef.current
+            if (dialog !== null) {
+              const initial = dialog.querySelector('.dsh-mv-item.selected input') || dialog.querySelector('.dsh-hd-btn-outline')
+              if (initial instanceof HTMLElement) initial.focus()
+              else dialog.focus()
+            }
+            const onKeyDown = (event) => {
+              if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return
+              if (event.key === 'Escape' && !event.shiftKey) {
+                event.preventDefault()
+                if (!event.repeat) moveClose()
+                return
+              }
+              if (event.key !== 'Tab') return
+              const root = dialogRef.current
+              if (root === null) return
+              const items = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
+              if (items.length === 0) { event.preventDefault(); return }
+              const first = items[0]
+              const last = items[items.length - 1]
+              const active = document.activeElement
+              const atEdge = event.shiftKey ? active === first : active === last
+              if (!root.contains(active) || atEdge) {
+                event.preventDefault()
+                ;(event.shiftKey ? last : first).focus()
+              }
+            }
+            document.addEventListener('keydown', onKeyDown)
+            return () => {
+              document.removeEventListener('keydown', onKeyDown)
+              const previous = restoreRef.current
+              restoreRef.current = null
+              if (previous instanceof HTMLElement && previous.isConnected) {
+                try { previous.focus({ preventScroll: true }) } catch { /* ignore */ }
+              }
+            }
+          }, [open])
+
+          React.useEffect(() => {
+            if (state.busy && dialogRef.current !== null) dialogRef.current.focus()
+          }, [state.busy])
+
+          if (!open) return null
+
+          const data = state.data
+          const workspaces = data ? data.workspaces : []
+          const hasAvailable = workspaces.some((item) => item.matches && !item.current)
+          const selectable = state.selected !== null
+
+          return createPortal(
+            h('div', { className: 'dsh-hd-root', role: 'presentation' },
+              h('div', { className: 'dsh-hd-mask', 'aria-hidden': 'true', onClick: moveClose }),
+              h('div', {
+                ref: dialogRef, className: 'dsh-hd-dialog', tabIndex: -1, role: 'dialog',
+                'aria-modal': 'true', 'aria-labelledby': 'dsh-mv-title', 'aria-busy': state.busy,
+              },
+                h('div', { className: 'dsh-hd-header' },
+                  h('h2', { id: 'dsh-mv-title', className: 'dsh-hd-title' }, ts('moveTitle')),
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-close', 'aria-label': ts('close'),
+                    onClick: moveClose, disabled: state.busy,
+                  }, h(CloseIcon)),
+                ),
+                h('div', { className: 'dsh-hd-body' },
+                  h('p', { className: 'dsh-hd-desc' }, ts('moveDesc')),
+                  data && h('p', { className: 'dsh-mv-cwd' },
+                    ts('moveCwd', { path: data.cwd || ts('moveNoCwdText') })),
+                  state.loading && h('p', { className: 'dsh-hd-status', role: 'status' }, ts('moveLoading')),
+                  !state.loading && data && workspaces.length === 0 && h('p', { className: 'dsh-st-muted' }, ts('moveNone')),
+                  !state.loading && data && workspaces.length > 0 && !hasAvailable && h('p', { className: 'dsh-st-muted' }, ts('moveAllMatched')),
+                  !state.loading && data && workspaces.length > 0 && h('div', {
+                    className: 'dsh-mv-list', role: 'radiogroup', 'aria-label': ts('moveTitle'),
+                  },
+                    workspaces.map((item) => {
+                      const blocked = item.current || !item.matches
+                      const selected = state.selected === item.workspaceId
+                      return h('label', {
+                        key: item.workspaceId,
+                        className: 'dsh-mv-item' + (selected ? ' selected' : '') + (blocked ? ' disabled' : ''),
+                      },
+                        h('input', {
+                          type: 'radio', name: 'dsh-mv-workspace', checked: selected,
+                          disabled: blocked || state.busy,
+                          onChange: () => { if (!blocked) moveSetSnapshot({ ...moveSnapshot, selected: item.workspaceId, error: null }) },
+                        }),
+                        h('span', { className: 'dsh-mv-item-text' },
+                          h('span', { className: 'dsh-mv-name' }, item.title),
+                          h('span', { className: 'dsh-mv-path' }, item.path),
+                        ),
+                        h('span', {
+                          className: 'dsh-mv-tag' + (item.current ? ' dsh-mv-tag--current' : item.matches ? ' dsh-mv-tag--ok' : ''),
+                        }, item.current ? ts('moveCurrent') : item.matches ? ts('moveMatched') : ts('moveMismatch')),
+                      )
+                    }),
+                  ),
+                  state.error !== null && h('div', { className: 'dsh-hd-error', role: 'alert' }, state.error),
+                ),
+                h('div', { className: 'dsh-hd-footer' },
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-outline', disabled: state.busy,
+                    onClick: moveClose,
+                  }, ts('cancel')),
+                  state.error !== null && data === null && h('button', {
+                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-outline',
+                    disabled: state.loading || state.busy,
+                    onClick: () => {
+                      moveSetSnapshot({ ...moveSnapshot, loading: true, error: null })
+                      runMoveOptions(state.sessionId)
+                    },
+                  }, ts('retry')),
+                  h('button', {
+                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-primary',
+                    disabled: state.busy || state.loading || !selectable,
+                    onClick: () => { void moveConfirm() },
+                  }, state.busy ? ts('moveMoving') : ts('moveConfirm')),
                 ),
               ),
             ),
@@ -1293,9 +1589,17 @@ window.__ModuleLoader__.load({
           name: 'contextMenu.icon', key: 'session-toolkit.trash',
         }, TrashIcon))
 
+        ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+          name: 'contextMenu.icon', key: 'session-toolkit.move',
+        }, MoveIcon))
+
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'session-toolkit.confirm', order: 9000,
         }, ConfirmDialog))
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'session-toolkit.move', order: 9000,
+        }, MoveDialog))
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'session-toolkit.alerts', order: 9000,
@@ -1312,6 +1616,21 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config', key: '@local/dsh-session-toolkit',
         }, SettingsPanel))
+
+        ctx.effect(() => ctx.contextMenus.register({
+          id: 'session-toolkit.move.session', target: 'session', order: 650,
+          resolve: (target) => {
+            const row = ctx.sessions.list.getSnapshot().byId[target.sessionId]
+            if (row === undefined || row.blank === true) return []
+            return [{
+              id: 'move-to-workspace',
+              label: ts('menuMove'),
+              icon: { key: 'session-toolkit.move' },
+              afterContent: true,
+              run: () => { moveOpen(target) },
+            }]
+          },
+        }), 'session-toolkit: move session menu action')
 
         ctx.effect(() => ctx.contextMenus.register({
           id: 'session-toolkit.delete.session', target: 'session', order: 700,
