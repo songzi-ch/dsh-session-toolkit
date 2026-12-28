@@ -25,6 +25,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import z from '@deepseek-ai/schemastery'
+import { apply as applySessionCleaner } from './cleaner/host.js'
 
 export const name = 'session-toolkit'
 
@@ -35,6 +36,7 @@ export const inject = [
   'sessionPersistence',
   'sessionQuery',
   'workspaceRegistry',
+  'webServer',
 ]
 
 /**
@@ -392,103 +394,6 @@ export function apply(ctx) {
     return { workspaceId, deletedSessions: deleted.length, sessionIds: deleted }
   }
 
-  /**
-   * List the Workspaces a Session could join. DSH assigns a Session to a
-   * Workspace by its stored cwd, so `matches` is true only when the real path
-   * of that cwd equals the Workspace's canonical path.
-   */
-  async function moveOptions(payload) {
-    const sessionId = assertId(payload?.sessionId, 'sessionId')
-    const records = await ctx.sessionQuery.listSessions()
-    const record = records.find((entry) => entry.header.id === sessionId)
-    const live = ctx.sessions.get(sessionId)
-    if (record === undefined && live === undefined) {
-      throw new HardDeleteError('session-toolkit/not-found', `Session "${sessionId}" was not found.`, { sessionId })
-    }
-    if (record !== undefined && (record.header.origin === 'subagent' || record.header.origin === 'side')) {
-      throw new HardDeleteError(
-        'session-toolkit/unsupported-session',
-        'Only ordinary conversations can be moved from the sidebar.',
-        { sessionId },
-      )
-    }
-    const header = record !== undefined ? record.header : live.header
-    const cwd = typeof header.cwd === 'string' && header.cwd !== '' ? header.cwd : null
-    let resolved = null
-    if (cwd !== null) {
-      try { resolved = await fs.realpath(cwd) } catch { resolved = null }
-    }
-    return {
-      sessionId,
-      cwd,
-      resolvedCwd: resolved,
-      workspaces: ctx.workspaceRegistry.list().map((workspace) => ({
-        workspaceId: workspace.id,
-        title: workspace.title,
-        path: workspace.path,
-        current: workspace.sessionIds.includes(sessionId),
-        matches: resolved !== null && workspace.path === resolved,
-      })),
-    }
-  }
-
-  /** Attach an ungrouped Session to the Workspace whose canonical directory is its cwd. */
-  async function moveSession(payload) {
-    const sessionId = assertId(payload?.sessionId, 'sessionId')
-    const workspaceId = assertId(payload?.workspaceId, 'workspaceId')
-    const records = await ctx.sessionQuery.listSessions()
-    const record = records.find((entry) => entry.header.id === sessionId)
-    const live = ctx.sessions.get(sessionId)
-    if (record === undefined && live === undefined) {
-      throw new HardDeleteError('session-toolkit/not-found', `Session "${sessionId}" was not found.`, { sessionId })
-    }
-    if (record !== undefined && (record.header.origin === 'subagent' || record.header.origin === 'side')) {
-      throw new HardDeleteError(
-        'session-toolkit/unsupported-session',
-        'Only ordinary conversations can be moved from the sidebar.',
-        { sessionId },
-      )
-    }
-    const workspace = ctx.workspaceRegistry.list().find((entry) => entry.id === workspaceId)
-    if (workspace === undefined) {
-      throw new HardDeleteError('session-toolkit/workspace-not-found', `Workspace "${workspaceId}" was not found.`, { workspaceId })
-    }
-    if (workspace.sessionIds.includes(sessionId)) {
-      return { sessionId, workspaceId, title: workspace.title, already: true }
-    }
-    try {
-      await workspace.attachSession(sessionId)
-    } catch (error) {
-      const message = messageOf(error)
-      if (message.includes('no cwd to validate against')) {
-        throw new HardDeleteError(
-          'session-toolkit/cwd-missing',
-          `Session "${sessionId}" has no working directory recorded, so it cannot be attached to a workspace.`,
-          { sessionId, workspaceId },
-        )
-      }
-      if (message.includes('does not resolve') || message.includes('is not a directory')) {
-        throw new HardDeleteError(
-          'session-toolkit/cwd-missing',
-          `The working directory of Session "${sessionId}" no longer exists.`,
-          { sessionId, workspaceId },
-        )
-      }
-      if (message.includes('its cwd resolves to')) {
-        throw new HardDeleteError(
-          'session-toolkit/cwd-mismatch',
-          `The working directory of Session "${sessionId}" does not match workspace "${workspace.path}".`,
-          { sessionId, workspaceId },
-        )
-      }
-      throw new HardDeleteError('session-toolkit/move-failed', message, { sessionId, workspaceId })
-    }
-    if (!workspace.sessionIds.includes(sessionId)) {
-      throw new HardDeleteError('session-toolkit/move-failed', 'The session was not attached after the move.', { sessionId, workspaceId })
-    }
-    return { sessionId, workspaceId, title: workspace.title, already: false }
-  }
-
   // -------------------------------------------------------------------------
   // Move a whole Workspace: its directory, its recorded path, and the cwd of
   // every Session stored under that directory. DSH persists absolute paths in
@@ -836,12 +741,14 @@ export function apply(ctx) {
     try {
       if (endpoint === 'delete-session') return { ok: true, value: await enqueue(() => deleteSession(payload)) }
       if (endpoint === 'delete-workspace') return { ok: true, value: await enqueue(() => deleteWorkspace(payload)) }
-      if (endpoint === 'move-options') return { ok: true, value: await moveOptions(payload) }
-      if (endpoint === 'move-session') return { ok: true, value: await enqueue(() => moveSession(payload)) }
       if (endpoint === 'relocate-workspace') return { ok: true, value: await enqueue(() => relocateWorkspace(payload)) }
       return failureOf(new HardDeleteError('session-toolkit/unknown-endpoint', `Unknown session-toolkit endpoint "${endpoint}".`, {}))
     } catch (error) {
       return failureOf(error)
     }
   }), 'session-toolkit: Connection RPC channel')
+
+  // Merged @beiwen/dsh-session-cleaner host half: /session-cleaner/api routes for
+  // cross-workspace move, thorough session deletion and the MCP switches page.
+  applySessionCleaner(ctx)
 }

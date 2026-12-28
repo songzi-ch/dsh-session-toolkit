@@ -479,21 +479,6 @@ window.__ModuleLoader__.load({
 .dsh-st-dirty::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
 .dsh-st-divider { height: 1px; background: var(--dsw-alias-border-l1, rgba(128,128,128,.2)); margin: 5px 0; }
 
-/* ---------- move-to-workspace dialog ---------- */
-.dsh-mv-cwd { margin: 10px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.dsh-mv-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-height: 250px; overflow-y: auto; padding-right: 2px; }
-.dsh-mv-item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.28)); background: transparent; cursor: pointer; box-sizing: border-box; }
-.dsh-mv-item:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.1)); }
-.dsh-mv-item.selected { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 1px var(--dsw-alias-brand-primary); }
-.dsh-mv-item.disabled { opacity: .58; cursor: not-allowed; }
-.dsh-mv-item.disabled:hover { background: transparent; }
-.dsh-mv-item input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); cursor: inherit; }
-.dsh-mv-item-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dsh-mv-name { font-weight: 500; overflow-wrap: anywhere; }
-.dsh-mv-path { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.dsh-mv-tag { flex: none; align-self: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; line-height: 17px; white-space: nowrap; background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.15)); color: var(--dsw-alias-label-secondary); }
-.dsh-mv-tag--ok { background: rgba(22, 163, 74, .16); color: var(--dsw-alias-state-success-primary, #16a34a); }
-.dsh-mv-tag--current { background: rgba(59, 130, 246, .16); color: var(--dsw-alias-brand-primary); }
 .dsh-hd-btn-primary { background: var(--dsw-alias-brand-primary); color: #fff; }
 .dsh-hd-btn-primary:hover:not(:disabled) { filter: brightness(1.05); }
 .dsh-hd-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
@@ -518,6 +503,476 @@ window.__ModuleLoader__.load({
       petEnabled: true,
       deleteEnabled: true,
     })
+
+    // ===== merged from @beiwen/dsh-session-cleaner v0.2.4 (yuanxinbin520/dsh-session-cleaner) =====
+    const installSessionCleanerClient = (() => {
+      const React = require('react')
+      const { useState, useEffect, useSyncExternalStore } = React
+      const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+      const MenuItemButton = primitives.MenuItemButton
+      const h = React.createElement
+
+      const API = '/session-cleaner/api'
+
+      // ------------------------------------------------------------ request store
+      // The dialog lives in a frame-level `shell.overlay` entry, so it outlives
+      // the menu row that opened it (the row unmounts as the menu closes).
+      let current = null
+      let token = 0
+      const listeners = new Set()
+      const subscribe = listener => { listeners.add(listener); return () => { listeners.delete(listener) } }
+      const getSnapshot = () => current
+      const openDialog = request => {
+        token += 1
+        current = { ...request, token }
+        for (const listener of [...listeners]) { try { listener() } catch { /* ignore */ } }
+      }
+      const closeDialog = () => {
+        current = null
+        for (const listener of [...listeners]) { try { listener() } catch { /* ignore */ } }
+      }
+
+      // ------------------------------------------------------------ host calls
+      let clientCtx = null
+      const request = async (path, options) => {
+        const response = await fetch(API + path, options)
+        let payload
+        try { payload = await response.json() }
+        catch { throw new Error(`接口返回了非 JSON 响应（HTTP ${response.status}）`) }
+        if (!payload || payload.ok !== true) {
+          const error = new Error(payload?.error || `请求失败（HTTP ${response.status}）`)
+          error.code = payload?.code
+          throw error
+        }
+        return payload.result
+      }
+      const callApi = (path, body) => request(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body ?? {})
+      })
+      const refreshLists = () => {
+        try { clientCtx?.sessions?.refresh?.() } catch { /* ignore */ }
+        try { clientCtx?.workspaces?.refresh?.() } catch { /* ignore */ }
+      }
+
+      // ------------------------------------------------------------ menu rows
+      const useDismiss = useMenuOpenState => {
+        const hook = typeof useMenuOpenState === 'function' ? useMenuOpenState : null
+        if (hook === null) return () => {}
+        const [, setMenuOpen] = hook()
+        return () => { try { setMenuOpen(false) } catch { /* ignore */ } }
+      }
+
+      const MoveRow = ({ sessionId, displayTitle, useMenuOpenState }) => {
+        const dismiss = useDismiss(useMenuOpenState)
+        return h(MenuItemButton, {
+          separatorBefore: true,
+          onSelect: () => { dismiss(); openDialog({ kind: 'move', sessionId, displayTitle }) }
+        }, '移动到其他工作区…')
+      }
+
+      const DeleteRow = ({ sessionId, displayTitle, useMenuOpenState }) => {
+        const dismiss = useDismiss(useMenuOpenState)
+        return h(MenuItemButton, {
+          onSelect: () => { dismiss(); openDialog({ kind: 'delete', sessionId, displayTitle }) }
+        }, '彻底删除会话…')
+      }
+
+      // ------------------------------------------------------------ dialog pieces
+      const overlayStyle = {
+        position: 'fixed', inset: 0, zIndex: 3000, display: 'flex',
+        alignItems: 'center', justifyContent: 'center', background: 'rgba(0, 0, 0, 0.45)'
+      }
+      const panelStyle = {
+        width: 'min(520px, calc(100vw - 48px))', maxHeight: 'calc(100vh - 96px)', overflow: 'auto',
+        background: 'var(--dsw-alias-bg-overlay, #1f1f1f)', color: 'var(--dsw-alias-label-primary)',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.12))', borderRadius: 12,
+        padding: '18px 20px', boxShadow: '0 16px 48px rgba(0, 0, 0, 0.45)', fontSize: 13, lineHeight: 1.6
+      }
+      const buttonStyle = (variant, disabled) => ({
+        height: 30, padding: '0 14px', borderRadius: 8, fontSize: 13, cursor: disabled ? 'default' : 'pointer',
+        border: '1px solid ' + (variant === 'danger'
+          ? 'var(--dsw-alias-state-error-primary, #e5534b)'
+          : 'var(--dsw-alias-border-l1, rgba(255,255,255,.14))'),
+        background: variant === 'danger'
+          ? 'var(--dsw-alias-state-error-primary, #e5534b)'
+          : 'var(--dsw-alias-bg-layer-2, rgba(255,255,255,.06))',
+        color: variant === 'danger' ? '#fff' : 'var(--dsw-alias-label-primary)',
+        opacity: disabled ? 0.55 : 1
+      })
+      const noteStyle = { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 }
+      const errorStyle = { color: 'var(--dsw-alias-state-error-primary, #e5534b)', fontSize: 12, whiteSpace: 'pre-wrap' }
+      const listStyle = { margin: '8px 0 0', paddingLeft: 18, color: 'var(--dsw-alias-label-secondary)', fontSize: 12 }
+      const optionStyle = selected => ({
+        display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, cursor: 'pointer',
+        background: selected ? 'var(--dsw-alias-bg-layer-2, rgba(255,255,255,.08))' : 'transparent'
+      })
+      const footerStyle = { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }
+
+      const Dialog = ({ dialog }) => {
+        const [phase, setPhase] = useState('confirm')
+        const [error, setError] = useState(null)
+        const [result, setResult] = useState(null)
+        const [workspaces, setWorkspaces] = useState(null)
+        const [fromWorkspaceId, setFromWorkspaceId] = useState(null)
+        const [targetId, setTargetId] = useState(null)
+        const busy = phase === 'busy'
+        const close = () => { if (!busy) closeDialog() }
+
+        useEffect(() => {
+          if (dialog.kind !== 'move') return undefined
+          let alive = true
+          request(`/workspaces?sessionId=${encodeURIComponent(dialog.sessionId)}`)
+            .then(value => {
+              if (!alive) return
+              setWorkspaces(value?.workspaces ?? [])
+              setFromWorkspaceId(value?.currentWorkspaceId ?? null)
+            })
+            .catch(caught => { if (alive) setError(caught.message) })
+          return () => { alive = false }
+        }, [dialog])
+
+        useEffect(() => {
+          const onKeyDown = event => { if (event.key === 'Escape') close() }
+          document.addEventListener('keydown', onKeyDown, true)
+          return () => document.removeEventListener('keydown', onKeyDown, true)
+        })
+
+        const runMove = async () => {
+          if (targetId === null) return
+          setPhase('busy'); setError(null)
+          try {
+            const value = await callApi('/move', { sessionId: dialog.sessionId, targetWorkspaceId: targetId })
+            setResult(value)
+            setPhase('done')
+            refreshLists()
+          } catch (caught) { setError(caught.message); setPhase('confirm') }
+        }
+        const runDelete = async () => {
+          setPhase('busy'); setError(null)
+          try {
+            const value = await callApi('/delete', { sessionId: dialog.sessionId })
+            setResult(value)
+            setPhase('done')
+            refreshLists()
+          } catch (caught) { setError(caught.message); setPhase('confirm') }
+        }
+
+        const title = dialog.kind === 'delete' ? '彻底删除会话' : '移动到其他工作区'
+        const body = []
+
+        if (phase === 'done') {
+          if (dialog.kind === 'delete') {
+            body.push(h('p', { key: 'done', style: { margin: 0 } }, '会话已彻底删除。'))
+            const removed = result?.artifactRemoved
+            body.push(h('ul', { key: 'detail', style: listStyle },
+              h('li', { key: 'log' }, removed ? `会话日志目录：${removed}` : '会话日志：磁盘上已无记录'),
+              h('li', { key: 'gen' }, `日志代次：${result?.generationsRemoved?.length ?? 0} 个`),
+              h('li', { key: 'ws' }, `已从 ${result?.detachedFromWorkspaces?.length ?? 0} 个工作区移除`),
+              h('li', { key: 'flag' }, `归档标记：${result?.unarchived ? '已清理' : '无'}；收藏标记：${result?.unpinned ? '已清理' : '无'}`),
+              h('li', { key: 'cache' },
+                `投影缓存：${result?.projectionCache?.recordFiles?.length ?? 0} 个文件` +
+                (result?.projectionCache?.aggregateRowPruned ? '，聚合记录 1 行' : ''))
+            ))
+            if (result?.warnings?.length) {
+              body.push(h('p', { key: 'warn', style: errorStyle }, '警告：\n' + result.warnings.join('\n')))
+            }
+          } else if (result?.moved === false) {
+            body.push(h('p', { key: 'done', style: { margin: 0 } }, result.message ?? '会话已属于目标工作区。'))
+          } else {
+            body.push(h('p', { key: 'done', style: { margin: 0 } }, `已移动到「${result?.toWorkspaceTitle ?? ''}」。`))
+            body.push(h('p', { key: 'detail', style: noteStyle },
+              `原路径：${result?.artifactFrom ?? ''}\n新路径：${result?.artifactTo ?? ''}`))
+          }
+          return h('div', { style: overlayStyle, onClick: close },
+            h('div', { style: panelStyle, onClick: event => event.stopPropagation() },
+              h('div', { style: { fontSize: 15, fontWeight: 600, marginBottom: 10 } }, title),
+              ...body,
+              h('div', { style: footerStyle }, h('button', { type: 'button', style: buttonStyle('plain', false), onClick: close }, '完成'))
+            ))
+        }
+
+        if (dialog.kind === 'delete') {
+          body.push(h('p', { key: 'desc', style: { margin: 0 } },
+            '将永久删除「', h('strong', { key: 't' }, dialog.displayTitle || dialog.sessionId), '」，此操作不可恢复。'))
+          body.push(h('ul', { key: 'items', style: listStyle },
+            h('li', { key: 'log' }, '会话日志文件（全部代次与临时文件）'),
+            h('li', { key: 'ws' }, '工作区归属、归档与收藏标记'),
+            h('li', { key: 'cache' }, '投影缓存等派生数据')
+          ))
+        } else {
+          body.push(h('p', { key: 'desc', style: { margin: 0 } },
+            '把「', h('strong', { key: 't' }, dialog.displayTitle || dialog.sessionId), '」移动到：'))
+          if (workspaces === null && error === null) {
+            body.push(h('p', { key: 'loading', style: noteStyle }, '正在读取工作区列表…'))
+          } else if (workspaces !== null) {
+            const options = workspaces.filter(workspace => workspace.id !== fromWorkspaceId)
+            if (options.length === 0) {
+              body.push(h('p', { key: 'empty', style: noteStyle }, '没有其他工作区可移动。'))
+            } else {
+              const rows = options.map(workspace => h('label', {
+                key: workspace.id,
+                style: optionStyle(targetId === workspace.id)
+              },
+              h('input', {
+                type: 'radio',
+                name: 'dsh-session-cleaner-target',
+                checked: targetId === workspace.id,
+                onChange: () => setTargetId(workspace.id)
+              }),
+              h('span', { key: 'label' }, workspace.title),
+              h('span', { key: 'path', style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 11 } }, workspace.path)
+              ))
+              body.push(h('div', {
+                key: 'options',
+                style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 2 }
+              }, ...rows))
+            }
+          }
+          body.push(h('p', { key: 'note', style: noteStyle },
+            '移动会重写会话日志里的工作目录并迁移文件，历史记录保持不变。'))
+        }
+
+        if (error !== null) body.push(h('p', { key: 'error', style: errorStyle }, error))
+
+        const confirmDisabled = busy || (dialog.kind === 'move' && targetId === null)
+        return h('div', { style: overlayStyle, onClick: close },
+          h('div', { style: panelStyle, onClick: event => event.stopPropagation() },
+            h('div', { style: { fontSize: 15, fontWeight: 600, marginBottom: 10 } }, title),
+            ...body,
+            h('div', { style: footerStyle },
+              h('button', { type: 'button', style: buttonStyle('plain', busy), onClick: close }, '取消'),
+              h('button', {
+                type: 'button',
+                style: buttonStyle(dialog.kind === 'delete' ? 'danger' : 'plain', confirmDisabled),
+                disabled: confirmDisabled,
+                onClick: dialog.kind === 'delete' ? runDelete : runMove
+              }, busy ? '处理中…' : (dialog.kind === 'delete' ? '彻底删除' : '移动'))
+            )
+          ))
+      }
+
+      const DialogHost = () => {
+        const dialog = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+        if (dialog === null) return null
+        return h(Dialog, { key: dialog.token, dialog })
+      }
+
+      // ------------------------------------------------------------ config switches
+      // 设置 → 「MCP 开关」: a focused settings.section page with only MCP switches.
+      // Everything edited here is the user patch layer, so the page talks to the
+      // same same-origin route as the menu rows do — no new transport.
+      const MCP_SECTION_NS = 'mcp-switches'
+      const isMcpSwitch = item => /(?:^|[^a-z0-9])mcp(?:[^a-z0-9]|$)/i.test([
+        item.id, item.name,
+        ...(Array.isArray(item.rows) ? item.rows : []),
+        item.insert
+      ].filter(Boolean).join('\n'))
+
+      const badgeStyle = enabled => ({
+        fontSize: 11, lineHeight: '18px', padding: '0 8px', borderRadius: 999, whiteSpace: 'nowrap',
+        background: enabled
+          ? 'var(--dsw-alias-state-success-primary, #2ea043)'
+          : 'var(--dsw-alias-bg-layer-3, rgba(255,255,255,.12))',
+        color: enabled ? '#fff' : 'var(--dsw-alias-label-secondary)'
+      })
+      const cardRowStyle = {
+        border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.1))',
+        borderRadius: 10, padding: '10px 12px', marginTop: 8
+      }
+      const linkStyle = {
+        padding: 0, border: 'none', background: 'transparent', fontSize: 11, cursor: 'pointer',
+        color: 'var(--dsw-alias-brand-primary, #4d9fff)'
+      }
+      const inputStyle = {
+        width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: 8, fontSize: 12,
+        background: 'var(--dsw-alias-bg-layer-2, rgba(255,255,255,.06))',
+        color: 'var(--dsw-alias-label-primary)',
+        border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.14))'
+      }
+      const preStyle = {
+        margin: '6px 0 0', padding: 8, borderRadius: 8, fontSize: 11, overflow: 'auto', maxHeight: 240,
+        background: 'var(--dsw-alias-bg-layer-3, rgba(255,255,255,.06))',
+        color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'pre'
+      }
+
+      const SwitchRow = ({ item, busy, onToggle, onRemove, onUpdate }) => {
+        const [open, setOpen] = useState(false)
+        const [editing, setEditing] = useState(false)
+        const [draft, setDraft] = useState({ name: item.name, description: item.description ?? '', insert: item.insert })
+        const [saving, setSaving] = useState(false)
+        const [editError, setEditError] = useState(null)
+        const startEdit = () => {
+          setDraft({ name: item.name, description: item.description ?? '', insert: item.insert })
+          setEditError(null)
+          setEditing(true)
+        }
+        const saveEdit = async () => {
+          setSaving(true); setEditError(null)
+          try {
+            await onUpdate(item, {
+              name: draft.name.trim(),
+              description: draft.description.trim(),
+              insert: draft.insert.replace(/\r\n/g, '\n')
+            })
+            setEditing(false)
+          } catch (caught) { setEditError(caught.message) } finally { setSaving(false) }
+        }
+        return h('div', { style: cardRowStyle },
+          h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8 } },
+            h('div', { style: { flex: 1, minWidth: 0 } },
+              h('div', { style: { fontSize: 13, fontWeight: 600 } }, item.name),
+              item.description ? h('div', { style: { ...noteStyle, marginTop: 2 } }, item.description) : null),
+            h('span', { style: badgeStyle(item.enabled) }, item.enabled ? '已开启' : '已关闭'),
+            h('button', {
+              type: 'button',
+              style: buttonStyle('plain', busy),
+              disabled: busy,
+              onClick: () => onToggle(item)
+            }, busy ? '处理中…' : (item.enabled ? '关闭' : '开启'))),
+          h('div', { style: { display: 'flex', gap: 12, marginTop: 6 } },
+            h('button', { type: 'button', style: linkStyle, onClick: () => setOpen(!open) }, open ? '收起片段' : '查看片段'),
+            h('button', { type: 'button', style: linkStyle, onClick: editing ? () => setEditing(false) : startEdit }, editing ? '取消编辑' : '编辑'),
+            h('button', { type: 'button', style: linkStyle, onClick: () => onRemove(item) }, '删除')),
+          editing
+            ? h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 } },
+                h('label', { style: { fontSize: 12 } }, '名称',
+                  h('input', {
+                    style: { ...inputStyle, marginTop: 4 },
+                    value: draft.name,
+                    onChange: event => setDraft({ ...draft, name: event.target.value })
+                  })),
+                h('label', { style: { fontSize: 12 } }, '说明（可留空）',
+                  h('input', {
+                    style: { ...inputStyle, marginTop: 4 },
+                    value: draft.description,
+                    onChange: event => setDraft({ ...draft, description: event.target.value })
+                  })),
+                h('label', { style: { fontSize: 12 } }, '片段（YAML 列表项；每段必须有 id）',
+                  h('textarea', {
+                    style: { ...inputStyle, marginTop: 4, minHeight: 120, fontFamily: 'ui-monospace, monospace' },
+                    value: draft.insert,
+                    onChange: event => setDraft({ ...draft, insert: event.target.value })
+                  })),
+                editError !== null ? h('p', { key: 'edit-error', style: errorStyle }, editError) : null,
+                h('div', { key: 'edit-save' },
+                  h('button', {
+                    type: 'button',
+                    style: buttonStyle('plain', saving),
+                    disabled: saving,
+                    onClick: saveEdit
+                  }, saving ? '保存中…' : '保存并热加载')))
+            : null,
+          open && !editing ? h('pre', { style: preStyle }, item.insert) : null,
+          Array.isArray(item.rows) && item.rows.length > 0
+            ? h('div', { style: { ...noteStyle, marginTop: 6 } }, `开关行：${item.rows.join('、')}`)
+            : null)
+      }
+
+      const SwitchesCard = () => {
+        const [data, setData] = useState(null)
+        const [error, setError] = useState(null)
+        const [busyId, setBusyId] = useState(null)
+
+        const load = () => {
+          request('/switches')
+            .then(value => { setData(value); setError(null) })
+            .catch(caught => setError(caught.message))
+        }
+        useEffect(() => { load() }, [])
+
+        const toggle = async item => {
+          setBusyId(item.id); setError(null)
+          try {
+            await callApi('/switches/toggle', { id: item.id, enabled: !item.enabled })
+            load()
+          } catch (caught) { setError(caught.message) } finally { setBusyId(null) }
+        }
+        const remove = async item => {
+          if (typeof window !== 'undefined' && !window.confirm(`删除开关「${item.name}」？它会从补丁文件里移除对应片段。`)) return
+          setBusyId(item.id); setError(null)
+          try {
+            await callApi('/switches/remove', { id: item.id })
+            load()
+          } catch (caught) { setError(caught.message) } finally { setBusyId(null) }
+        }
+        const update = async (item, patch) => {
+          setBusyId(item.id); setError(null)
+          try {
+            await callApi('/switches/update', { id: item.id, ...patch })
+            load()
+          } catch (caught) { setError(caught.message); throw caught } finally { setBusyId(null) }
+        }
+
+        const switches = (data?.switches ?? []).filter(isMcpSwitch)
+        const body = []
+        body.push(h('div', { key: 'intro', style: { fontSize: 12, lineHeight: 1.6 } },
+          '这里只列出 MCP 相关的配置开关。开启或关闭后会热重载，约 1 秒内生效，不用重启。'))
+        if (error !== null) body.push(h('p', { key: 'error', style: errorStyle }, error))
+        if (data === null && error === null) {
+          body.push(h('p', { key: 'loading', style: noteStyle }, '正在读取开关…'))
+        }
+        for (const item of switches) {
+          body.push(h(SwitchRow, {
+            key: item.id,
+            item,
+            busy: busyId === item.id,
+            onToggle: toggle,
+            onRemove: remove,
+            onUpdate: update
+          }))
+        }
+        if (data !== null && switches.length === 0) {
+          body.push(h('p', { key: 'empty', style: noteStyle },
+            '还没有 MCP 相关的开关。'))
+        }
+        return h('div', null, ...body)
+      }
+
+      // The Settings shell renders a section next to a shared 824×800 page layout;
+      // mirror its title treatment (18px/28px, weight 500) so this page sits beside
+      // the built-in sections naturally. SwitchRow keeps its own content contract.
+      const settingsSectionStyle = {
+        display: 'flex', flexDirection: 'column', gap: 28, width: '100%', minWidth: 0, padding: '8px 0',
+        color: 'var(--dsw-alias-label-primary)'
+      }
+      const settingsTitleStyle = { margin: '0 0 -4px', fontSize: 18, lineHeight: '28px', fontWeight: 500 }
+      const McpSettingsSection = () => h('div', { style: settingsSectionStyle },
+        h('h2', { key: 'title', style: settingsTitleStyle }, 'MCP 开关'),
+        h(SwitchesCard, { key: 'switches' }))
+
+      // ------------------------------------------------------------ plugin
+      const apply = ctx => {
+        clientCtx = ctx
+        ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
+          name: 'sidebar.workspaces.session.menu.item',
+          id: 'session-cleaner.move',
+          order: 500
+        }, MoveRow))
+        ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
+          name: 'sidebar.workspaces.session.menu.item',
+          id: 'session-cleaner.delete',
+          order: 600
+        }, DeleteRow))
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'session-cleaner.dialog',
+          order: 1000
+        }, DialogHost))
+        // A standalone Settings section: 设置 → 「MCP 开关」. The shell projects
+        // every settings.section entry into its left navigation (label may be a
+        // locale-following thunk); order 80 keeps it after the built-in sections.
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: MCP_SECTION_NS,
+          order: 80,
+          label: () => 'MCP 开关'
+        }, McpSettingsSection))
+      }
+      return apply
+    })()
+
 
     return {
       inject: ['slots', 'locale', 'contextMenus', 'connection', 'sessions', 'workspaces', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'remote', 'remote.settings'],
@@ -1109,101 +1564,6 @@ window.__ModuleLoader__.load({
         }
 
         // ---------------------------------------------------------------
-        // Move-to-workspace dialog state
-        // ---------------------------------------------------------------
-        let moveSnapshot = { open: false, sessionId: null, title: '', loading: false, data: null, selected: null, busy: false, error: null }
-        const moveSubscribers = new Set()
-        const moveGetSnapshot = () => moveSnapshot
-        const moveSubscribe = (listener) => {
-          moveSubscribers.add(listener)
-          return () => { moveSubscribers.delete(listener) }
-        }
-        const moveSetSnapshot = (next) => {
-          moveSnapshot = next
-          for (const listener of [...moveSubscribers]) listener()
-        }
-
-        const moveFailureMessage = (failure) => {
-          switch (failure && failure.code) {
-            case 'session-toolkit/cwd-mismatch': return ts('moveCwdMismatch')
-            case 'session-toolkit/cwd-missing': return ts('moveCwdMissing')
-            case 'session-toolkit/unsupported-session': return ts('moveUnsupported')
-            case 'session-toolkit/not-found':
-            case 'session-toolkit/workspace-not-found': return ts('errorNotFound')
-            default: return ts('moveError', { message: failure && failure.message ? failure.message : 'unknown' })
-          }
-        }
-
-        const runMoveOptions = (sessionId) => {
-          void ctx.connection.rpc.call(CHANNEL, 'move-options', { sessionId }, undefined).then((result) => {
-            if (!moveSnapshot.open || moveSnapshot.sessionId !== sessionId) return
-            if (!result || result.ok !== true) {
-              moveSetSnapshot({
-                ...moveSnapshot, loading: false,
-                error: ts('moveLoadError', { message: result && result.error ? result.error.message : 'unknown' }),
-              })
-              return
-            }
-            const data = result.value
-            const workspaces = Array.isArray(data.workspaces) ? data.workspaces : []
-            const first = workspaces.find((item) => item.matches && !item.current)
-            moveSetSnapshot({
-              ...moveSnapshot, loading: false, data: { ...data, workspaces },
-              selected: first ? first.workspaceId : null,
-            })
-          }).catch((error) => {
-            if (!moveSnapshot.open || moveSnapshot.sessionId !== sessionId) return
-            moveSetSnapshot({
-              ...moveSnapshot, loading: false,
-              error: ts('moveLoadError', { message: error instanceof Error ? error.message : String(error) }),
-            })
-          })
-        }
-
-        const moveOpen = (target) => {
-          moveSetSnapshot({
-            open: true, sessionId: target.sessionId, title: target.displayTitle || ts('untitled'),
-            loading: true, data: null, selected: null, busy: false, error: null,
-          })
-          runMoveOptions(target.sessionId)
-        }
-
-        const moveClose = () => {
-          if (moveSnapshot.busy) return
-          moveSetSnapshot({ ...moveSnapshot, open: false, data: null, selected: null, loading: false, error: null })
-        }
-
-        const moveConfirm = async () => {
-          const current = moveSnapshot
-          if (!current.open || current.busy || current.loading || current.selected === null) return
-          moveSetSnapshot({ ...current, busy: true, error: null })
-          try {
-            const result = await ctx.connection.rpc.call(CHANNEL, 'move-session', {
-              sessionId: current.sessionId, workspaceId: current.selected,
-            }, undefined)
-            if (!result || result.ok !== true) {
-              if (moveSnapshot.open && moveSnapshot.sessionId === current.sessionId) {
-                moveSetSnapshot({ ...moveSnapshot, busy: false, error: moveFailureMessage(result && result.error) })
-              }
-              return
-            }
-            const moved = result.value
-            if (moveSnapshot.open && moveSnapshot.sessionId === current.sessionId) {
-              moveSetSnapshot({ ...moveSnapshot, open: false, busy: false, data: null, selected: null, error: null })
-            }
-            try { await ctx.sessions.refresh() } catch (error) { console.warn('[session-toolkit] session list refresh after move failed:', error) }
-            ctx.contextMenus.notify(moved && moved.already ? ts('moveAlready') : ts('moveToast', { name: (moved && moved.title) || current.title }), true)
-          } catch (error) {
-            if (moveSnapshot.open && moveSnapshot.sessionId === current.sessionId) {
-              moveSetSnapshot({
-                ...moveSnapshot, busy: false,
-                error: ts('moveError', { message: error instanceof Error ? error.message : String(error) }),
-              })
-            }
-          }
-        }
-
-        // ---------------------------------------------------------------
         // Relocate-workspace dialog state
         // ---------------------------------------------------------------
         let relocateSnapshot = {
@@ -1480,138 +1840,6 @@ window.__ModuleLoader__.load({
                     type: 'button', className: 'dsh-hd-btn dsh-hd-btn-danger',
                     onClick: () => { void runConfirm() }, disabled: state.busy,
                   }, state.busy ? ts('deleting') : confirmLabel),
-                ),
-              ),
-            ),
-            document.body,
-          )
-        }
-
-        function MoveDialog() {
-          React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
-          const state = React.useSyncExternalStore(moveSubscribe, moveGetSnapshot, moveGetSnapshot)
-          const dialogRef = React.useRef(null)
-          const restoreRef = React.useRef(null)
-          const open = state.open
-
-          React.useEffect(() => {
-            if (!open) return
-            restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-            const dialog = dialogRef.current
-            if (dialog !== null) {
-              const initial = dialog.querySelector('.dsh-mv-item.selected input') || dialog.querySelector('.dsh-hd-btn-outline')
-              if (initial instanceof HTMLElement) initial.focus()
-              else dialog.focus()
-            }
-            const onKeyDown = (event) => {
-              if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return
-              if (event.key === 'Escape' && !event.shiftKey) {
-                event.preventDefault()
-                if (!event.repeat) moveClose()
-                return
-              }
-              if (event.key !== 'Tab') return
-              const root = dialogRef.current
-              if (root === null) return
-              const items = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
-              if (items.length === 0) { event.preventDefault(); return }
-              const first = items[0]
-              const last = items[items.length - 1]
-              const active = document.activeElement
-              const atEdge = event.shiftKey ? active === first : active === last
-              if (!root.contains(active) || atEdge) {
-                event.preventDefault()
-                ;(event.shiftKey ? last : first).focus()
-              }
-            }
-            document.addEventListener('keydown', onKeyDown)
-            return () => {
-              document.removeEventListener('keydown', onKeyDown)
-              const previous = restoreRef.current
-              restoreRef.current = null
-              if (previous instanceof HTMLElement && previous.isConnected) {
-                try { previous.focus({ preventScroll: true }) } catch { /* ignore */ }
-              }
-            }
-          }, [open])
-
-          React.useEffect(() => {
-            if (state.busy && dialogRef.current !== null) dialogRef.current.focus()
-          }, [state.busy])
-
-          if (!open) return null
-
-          const data = state.data
-          const workspaces = data ? data.workspaces : []
-          const hasAvailable = workspaces.some((item) => item.matches && !item.current)
-          const selectable = state.selected !== null
-
-          return createPortal(
-            h('div', { className: 'dsh-hd-root', role: 'presentation' },
-              h('div', { className: 'dsh-hd-mask', 'aria-hidden': 'true', onClick: moveClose }),
-              h('div', {
-                ref: dialogRef, className: 'dsh-hd-dialog', tabIndex: -1, role: 'dialog',
-                'aria-modal': 'true', 'aria-labelledby': 'dsh-mv-title', 'aria-busy': state.busy,
-              },
-                h('div', { className: 'dsh-hd-header' },
-                  h('h2', { id: 'dsh-mv-title', className: 'dsh-hd-title' }, ts('moveTitle')),
-                  h('button', {
-                    type: 'button', className: 'dsh-hd-close', 'aria-label': ts('close'),
-                    onClick: moveClose, disabled: state.busy,
-                  }, h(CloseIcon)),
-                ),
-                h('div', { className: 'dsh-hd-body' },
-                  h('p', { className: 'dsh-hd-desc' }, ts('moveDesc')),
-                  data && h('p', { className: 'dsh-mv-cwd' },
-                    ts('moveCwd', { path: data.cwd || ts('moveNoCwdText') })),
-                  state.loading && h('p', { className: 'dsh-hd-status', role: 'status' }, ts('moveLoading')),
-                  !state.loading && data && workspaces.length === 0 && h('p', { className: 'dsh-st-muted' }, ts('moveNone')),
-                  !state.loading && data && workspaces.length > 0 && !hasAvailable && h('p', { className: 'dsh-st-muted' }, ts('moveAllMatched')),
-                  !state.loading && data && workspaces.length > 0 && h('div', {
-                    className: 'dsh-mv-list', role: 'radiogroup', 'aria-label': ts('moveTitle'),
-                  },
-                    workspaces.map((item) => {
-                      const blocked = item.current || !item.matches
-                      const selected = state.selected === item.workspaceId
-                      return h('label', {
-                        key: item.workspaceId,
-                        className: 'dsh-mv-item' + (selected ? ' selected' : '') + (blocked ? ' disabled' : ''),
-                      },
-                        h('input', {
-                          type: 'radio', name: 'dsh-mv-workspace', checked: selected,
-                          disabled: blocked || state.busy,
-                          onChange: () => { if (!blocked) moveSetSnapshot({ ...moveSnapshot, selected: item.workspaceId, error: null }) },
-                        }),
-                        h('span', { className: 'dsh-mv-item-text' },
-                          h('span', { className: 'dsh-mv-name' }, item.title),
-                          h('span', { className: 'dsh-mv-path' }, item.path),
-                        ),
-                        h('span', {
-                          className: 'dsh-mv-tag' + (item.current ? ' dsh-mv-tag--current' : item.matches ? ' dsh-mv-tag--ok' : ''),
-                        }, item.current ? ts('moveCurrent') : item.matches ? ts('moveMatched') : ts('moveMismatch')),
-                      )
-                    }),
-                  ),
-                  state.error !== null && h('div', { className: 'dsh-hd-error', role: 'alert' }, state.error),
-                ),
-                h('div', { className: 'dsh-hd-footer' },
-                  h('button', {
-                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-outline', disabled: state.busy,
-                    onClick: moveClose,
-                  }, ts('cancel')),
-                  state.error !== null && data === null && h('button', {
-                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-outline',
-                    disabled: state.loading || state.busy,
-                    onClick: () => {
-                      moveSetSnapshot({ ...moveSnapshot, loading: true, error: null })
-                      runMoveOptions(state.sessionId)
-                    },
-                  }, ts('retry')),
-                  h('button', {
-                    type: 'button', className: 'dsh-hd-btn dsh-hd-btn-primary',
-                    disabled: state.busy || state.loading || !selectable,
-                    onClick: () => { void moveConfirm() },
-                  }, state.busy ? ts('moveMoving') : ts('moveConfirm')),
                 ),
               ),
             ),
@@ -2000,10 +2228,6 @@ window.__ModuleLoader__.load({
         }, ConfirmDialog))
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-          name: 'shell.overlay', id: 'session-toolkit.move', order: 9000,
-        }, MoveDialog))
-
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'session-toolkit.relocate', order: 9000,
         }, RelocateDialog))
 
@@ -2019,21 +2243,6 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config', key: '@local/dsh-session-toolkit',
         }, SettingsPanel))
-
-        ctx.effect(() => ctx.contextMenus.register({
-          id: 'session-toolkit.move.session', target: 'session', order: 650,
-          resolve: (target) => {
-            const row = ctx.sessions.list.getSnapshot().byId[target.sessionId]
-            if (row === undefined || row.blank === true) return []
-            return [{
-              id: 'move-to-workspace',
-              label: ts('menuMove'),
-              icon: { key: 'session-toolkit.move' },
-              afterContent: true,
-              run: () => { moveOpen(target) },
-            }]
-          },
-        }), 'session-toolkit: move session menu action')
 
         ctx.effect(() => ctx.contextMenus.register({
           id: 'session-toolkit.relocate.workspace', target: 'workspace', order: 390,
@@ -2053,19 +2262,6 @@ window.__ModuleLoader__.load({
         }), 'session-toolkit: relocate workspace menu action')
 
         ctx.effect(() => ctx.contextMenus.register({
-          id: 'session-toolkit.delete.session', target: 'session', order: 700,
-          resolve: (target) => snapshot.config.deleteEnabled ? [{
-            id: 'delete-permanently',
-            label: ts('menuSession'),
-            icon: { key: 'session-toolkit.trash' },
-            danger: true,
-            afterContent: true,
-            separatorBefore: true,
-            run: () => { openDialog(requestForSession(target)) },
-          }] : [],
-        }), 'session-toolkit: session menu action')
-
-        ctx.effect(() => ctx.contextMenus.register({
           id: 'session-toolkit.delete.workspace', target: 'workspace', order: 400,
           resolve: (target) => snapshot.config.deleteEnabled ? [{
             id: 'delete-permanently',
@@ -2076,6 +2272,8 @@ window.__ModuleLoader__.load({
             run: () => { openDialog(requestForWorkspace(target)) },
           }] : [],
         }), 'session-toolkit: workspace menu action')
+
+        installSessionCleanerClient(ctx)
       },
     }
   },
