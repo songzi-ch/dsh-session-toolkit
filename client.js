@@ -1987,6 +1987,14 @@ window.__ModuleLoader__.load({
           name: 'contextMenu.icon', key: 'session-toolkit.move',
         }, MoveIcon))
 
+        function StyleHost() {
+          return h('style', { 'data-session-toolkit': 'styles' }, CSS)
+        }
+
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'session-toolkit.styles', order: 8999,
+        }, StyleHost))
+
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'session-toolkit.confirm', order: 9000,
         }, ConfirmDialog))
