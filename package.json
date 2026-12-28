@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-session-toolkit",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "description": "Session toolkit for DeepSeek Harness: cross-workspace session move and thorough session deletion (merged from yuanxinbin520/dsh-session-cleaner), workspace deletion and folder relocation, MCP switches, Windows task notifications, stage/done/failed sidebar highlights, a desktop-pet shout, and a visual settings panel.",
   "type": "module",

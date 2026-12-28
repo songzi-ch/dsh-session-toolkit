@@ -572,8 +572,11 @@ window.__ModuleLoader__.load({
         }, '移动到其他工作区…')
       }
 
+      let deleteAllowed = () => true
+
       const DeleteRow = ({ sessionId, displayTitle, useMenuOpenState }) => {
         const dismiss = useDismiss(useMenuOpenState)
+        if (!deleteAllowed()) return null
         return h(MenuItemButton, {
           onSelect: () => { dismiss(); openDialog({ kind: 'delete', sessionId, displayTitle }) }
         }, '彻底删除会话…')
@@ -943,8 +946,9 @@ window.__ModuleLoader__.load({
         h(SwitchesCard, { key: 'switches' }))
 
       // ------------------------------------------------------------ plugin
-      const apply = ctx => {
+      const apply = (ctx, options = {}) => {
         clientCtx = ctx
+        if (typeof options.deleteEnabled === 'function') deleteAllowed = options.deleteEnabled
         ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
           name: 'sidebar.workspaces.session.menu.item',
           id: 'session-cleaner.move',
@@ -2273,7 +2277,7 @@ window.__ModuleLoader__.load({
           }] : [],
         }), 'session-toolkit: workspace menu action')
 
-        installSessionCleanerClient(ctx)
+        installSessionCleanerClient(ctx, { deleteEnabled: () => snapshot.config.deleteEnabled })
       },
     }
   },
