@@ -2,6 +2,12 @@
 
 把之前的「彻底删除」和「任务提醒」两个插件合成一个：在 DSH 侧栏里可以永久删除会话或工作区、把未分组会话归入工作区，还可以把整个工作区目录连同会话搬到新位置；任务停在阶段、完成或失败时，会有提示音、Windows 系统通知、按三类区分的侧栏高亮和桌宠喊话。所有选项都在一个可视化配置面板里。
 
+## 1.3.1 更新
+
+- 跨盘搬移先把原文件夹暂存在源盘的 `.session-toolkit-*` 目录，在目标盘完成复制后再更新会话和工作区记录。写入成功后才会清理原件。请预留足够的目标盘空间，并在搬移期间暂停外部程序写入工作区。
+- 若提示旧副本未清理完，请先打开新目录核对文件，再检查提示中的残留路径。若提示回滚未完成或搬移中途断电，请保留两边目录及临时文件，核对工作区路径和会话记录后再操作。
+- 大批量删除工作区会话时只读取一次会话列表。逐条删除前仍会检查活动状态。中途启动的任务会保留，已完成的删除无法撤销。
+
 ## 功能
 
 ### 移动到工作区
@@ -88,6 +94,24 @@ dsh plugin --profile desktop add "C:\path\to\session-toolkit-plugin"
     rowHighlight: true
     petEnabled: true
     deleteEnabled: true
+```
+
+## 开发验证
+
+在源码目录中使用 Node.js 24 运行：
+
+```sh
+npm ci
+npm test
+npm pack --dry-run
+```
+
+测试通过模拟 DSH 宿主调用实际 RPC 处理函数，只操作临时文件。默认模拟跨盘错误。要额外验证真实跨盘搬移，可将环境变量 `TOOLKIT_TEST_SECOND_VOLUME` 设为与系统临时目录不同卷上的可写绝对目录。Windows 示例（假设临时目录在 C 盘）：
+
+```powershell
+$env:TOOLKIT_TEST_SECOND_VOLUME = 'D:\'
+npm test
+Remove-Item Env:TOOLKIT_TEST_SECOND_VOLUME
 ```
 
 ## 卸载

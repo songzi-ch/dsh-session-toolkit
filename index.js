@@ -221,7 +221,7 @@ export function apply(ctx) {
     if (snapshot === undefined) return false
     const location = snapshot.location
     const file = location && typeof location.path === 'string' ? location.path : undefined
-    if (file === undefined) {
+    if (file === undefined || location.kind !== 'jsonl' || !path.isAbsolute(file)) {
       throw new HardDeleteError(
         'session-toolkit/unsupported-backend',
         'The mounted session storage has no per-session file this plugin can safely remove.',
@@ -276,10 +276,7 @@ export function apply(ctx) {
     }
   }
 
-  /** Delete one Session that passed the activity check (or a workspace batch already checked it). */
-  async function deleteOneSession(sessionId, { checkActivity, allowMissing = false }) {
-    const records = await ctx.sessionQuery.listSessions()
-    const record = records.find((entry) => entry.header.id === sessionId)
+  async function deleteOneSession(sessionId, { record, allowMissing = false }) {
     const live = ctx.sessions.get(sessionId) !== undefined
     if (record === undefined && !live && !allowMissing) {
       throw new HardDeleteError('session-toolkit/not-found', `Session "${sessionId}" was not found.`, { sessionId })
@@ -291,7 +288,8 @@ export function apply(ctx) {
         { sessionId },
       )
     }
-    if (checkActivity) await assertInactive(sessionId)
+    // Work can start after the batch preflight while earlier sessions are removed.
+    await assertInactive(sessionId)
 
     const workspaceIds = ctx.workspaceRegistry.list()
       .filter((workspace) => workspace.sessionIds.includes(sessionId))
@@ -329,7 +327,8 @@ export function apply(ctx) {
 
   async function deleteSession(payload) {
     const sessionId = assertId(payload?.sessionId, 'sessionId')
-    return deleteOneSession(sessionId, { checkActivity: true })
+    const records = await ctx.sessionQuery.listSessions()
+    return deleteOneSession(sessionId, { record: records.find((entry) => entry.header.id === sessionId) })
   }
 
   async function deleteWorkspace(payload) {
@@ -357,13 +356,18 @@ export function apply(ctx) {
       )
     }
 
+    // Read the catalog once per batch. Activity and storage are still checked per item.
+    const records = new Map()
+    if (sessionIds.length) {
+      for (const entry of await ctx.sessionQuery.listSessions()) records.set(entry.header.id, entry)
+    }
     const deleted = []
     const failed = []
     for (const sessionId of sessionIds) {
       try {
         // allowMissing: a previous partial attempt may already have removed the
         // stored log while leaving the Workspace account for this retry to clear.
-        await deleteOneSession(sessionId, { checkActivity: false, allowMissing: true })
+        await deleteOneSession(sessionId, { record: records.get(sessionId), allowMissing: true })
         deleted.push(sessionId)
       } catch (error) {
         failed.push({ sessionId, message: messageOf(error) })
@@ -505,38 +509,61 @@ export function apply(ctx) {
   const existsPath = async (value) => {
     try { await fs.lstat(value); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error }
   }
-  async function moveDirectory(from, to) {
+  // On EXDEV keep the original tree intact until the registry commit. Rollback
+  // then needs only a same-volume rename, even after a partial copy.
+  async function stageDirectory(from, to, move) {
     try {
       await fs.rename(from, to)
+      move.renamed = true
+      return
     } catch (error) {
       if (error.code !== 'EXDEV') throw error
-      try {
-        await fs.cp(from, to, { recursive: true, errorOnExist: true, force: false })
-        await fs.rm(from, { recursive: true, force: true })
-      } catch (copyError) {
-        try { await fs.rm(to, { recursive: true, force: true }) } catch { /* best effort */ }
-        throw copyError
-      }
     }
+    move.holding = await fs.mkdtemp(path.join(path.dirname(from), '.session-toolkit-'))
+    const original = path.join(move.holding, 'original')
+    await fs.rename(from, original)
+    move.original = original
+    move.staging = await fs.mkdtemp(path.join(path.dirname(to), '.session-copy-'))
+    const copy = path.join(move.staging, 'copy')
+    await fs.cp(original, copy, {
+      recursive: true, errorOnExist: true, force: false,
+      preserveTimestamps: true, verbatimSymlinks: true,
+    })
+    if (await existsPath(to)) throw new Error(`Destination appeared during copy: ${to}`)
+    await fs.rename(copy, to)
+    move.created = true
+    await fs.rmdir(move.staging)
+    move.staging = undefined
+  }
+
+  async function undoDirectory(from, to, move) {
+    if (move.renamed || move.original) {
+      if (await existsPath(from)) throw new Error(`Cannot restore over a new directory at ${from}; recover from ${move.original || to}`)
+      await fs.rename(move.original || to, from)
+    }
+    if (move.holding) await fs.rmdir(move.holding)
+    if (move.staging) await fs.rm(move.staging, { recursive: true, force: true })
+    if (move.created) await fs.rm(to, { recursive: true, force: true })
+    if (move.wasEmpty) await fs.mkdir(to)
   }
 
   /**
    * Rewrite only the first JSONL line (the immutable Session header) inside a
    * zstd session log. Returns the previous cwd so a rollback can restore it.
    */
-  async function rewriteSessionLogCwd(filePath, newCwd) {
+  async function rewriteSessionLogCwd(filePath, newCwd, sessionId) {
     const compressed = await fs.readFile(filePath)
-    let text
-    try { text = zstdDecompressSync(compressed).toString('utf8') } catch (error) {
+    let decoded
+    try { decoded = zstdDecompressSync(compressed) } catch (error) {
       throw new Error(`cannot decode session log ${filePath}: ${messageOf(error)}`)
     }
-    const newline = text.indexOf('\n')
-    const firstLine = newline === -1 ? text : text.slice(0, newline)
+    const newline = decoded.indexOf(10)
+    const firstLine = decoded.toString('utf8', 0, newline === -1 ? decoded.length : newline)
     let header
     try { header = JSON.parse(firstLine) } catch (error) {
       throw new Error(`cannot parse session header in ${filePath}: ${messageOf(error)}`)
     }
-    if (header === null || typeof header !== 'object' || header.type !== 'session' || typeof header.cwd !== 'string') {
+    if (header === null || typeof header !== 'object' || header.type !== 'session' || header.id !== sessionId || typeof header.cwd !== 'string') {
       throw new Error(`unexpected session header in ${filePath}`)
     }
     const previousCwd = header.cwd
@@ -546,8 +573,8 @@ export function apply(ctx) {
     // second valid frame instead of recompressing the whole log as one frame.
     const compressionOptions = { params: { [zlibConstants.ZSTD_c_checksumFlag]: 1 } }
     const frames = [zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n', 'utf8'), compressionOptions)]
-    const remainder = newline === -1 ? '' : text.slice(newline + 1)
-    if (remainder.length > 0) frames.push(zstdCompressSync(Buffer.from(remainder, 'utf8'), compressionOptions))
+    const remainder = decoded.subarray(newline === -1 ? decoded.length : newline + 1)
+    if (remainder.length > 0) frames.push(zstdCompressSync(remainder, compressionOptions))
     const nextCompressed = Buffer.concat(frames)
     const tempPath = `${filePath}.session-toolkit-${process.pid}.tmp`
     await fs.writeFile(tempPath, nextCompressed)
@@ -608,14 +635,23 @@ export function apply(ctx) {
       )
     }
 
+    if (typeof ctx.workspaceRegistry.replaceHeaderIndex !== 'function' || typeof workspace.mutate !== 'function') {
+      throw new HardDeleteError('session-toolkit/relocate-unsupported', 'Workspace registry operations are unavailable.')
+    }
     const snapshots = await ctx.sessionPersistence.list()
+    const resolvedPaths = new Map()
     const moved = []
     const nestedSessionIds = []
     for (const snapshot of snapshots) {
       const cwd = snapshot.header ? snapshot.header.cwd : undefined
       if (typeof cwd !== 'string' || cwd === '') continue
-      let resolved
-      try { resolved = await fs.realpath(cwd) } catch { continue }
+      if (!resolvedPaths.has(cwd)) {
+        try { resolvedPaths.set(cwd, await fs.realpath(cwd)) } catch (error) {
+          if (error.code !== 'ENOENT') throw error
+          resolvedPaths.set(cwd, path.resolve(cwd))
+        }
+      }
+      const resolved = resolvedPaths.get(cwd)
       if (sameFsPath(resolved, sourcePath)) moved.push(snapshot)
       else if (isInsidePath(resolved, sourcePath)) nestedSessionIds.push(snapshot.header.id)
     }
@@ -676,17 +712,24 @@ export function apply(ctx) {
     // above, so no running turn is interrupted.
     for (const id of liveSessionIds) await disposeLiveAgent(id)
 
-    let workspaceMoved = false
+    const move = {}
     let projectMoved = false
     let indexReplaced = false
     let canonicalPath = targetPath
     let newProjectDir = oldProjectDir
     const rewritten = []
     try {
-      if (targetStat !== undefined) await fs.rmdir(targetPath)
+      if (targetStat !== undefined) {
+        await fs.rmdir(targetPath)
+        move.wasEmpty = true
+      }
       await fs.mkdir(path.dirname(targetPath), { recursive: true })
-      await moveDirectory(sourcePath, targetPath)
-      workspaceMoved = true
+      const parent = await fs.realpath(path.dirname(targetPath))
+      const source = await fs.realpath(sourcePath)
+      if (sameFsPath(parent, source) || isInsidePath(parent, source)) {
+        throw new HardDeleteError('session-toolkit/bad-destination', 'Destination resolves inside the workspace.', { reason: 'inside-source' })
+      }
+      await stageDirectory(sourcePath, targetPath, move)
       canonicalPath = await fs.realpath(targetPath)
 
       if (moved.length > 0) {
@@ -706,22 +749,19 @@ export function apply(ctx) {
           )
         }
         for (const snapshot of moved) {
-          const previousCwd = await rewriteSessionLogCwd(snapshot.location.path, canonicalPath)
-          rewritten.push({ path: snapshot.location.path, previousCwd })
+          const previousCwd = await rewriteSessionLogCwd(snapshot.location.path, canonicalPath, snapshot.header.id)
+          rewritten.push({ id: snapshot.header.id, path: snapshot.location.path, previousCwd })
         }
         await fs.rename(oldProjectDir, newProjectDir)
         projectMoved = true
       }
 
-      if (typeof ctx.workspaceRegistry.replaceHeaderIndex !== 'function' || typeof workspace.mutate !== 'function') {
-        throw new Error('workspace registry internals are not available in this Harness version')
-      }
       const freshBeforeIndex = await ctx.sessionPersistence.list()
+      indexReplaced = true
       await ctx.workspaceRegistry.replaceHeaderIndex([
         ...freshBeforeIndex.map((snapshot) => snapshot.header),
         ...ctx.sessions.list().map((session) => session.header),
       ])
-      indexReplaced = true
       // `mutate` is WorkspaceEntity's package-private durable record write. It
       // also filters accounts against the freshly indexed session paths, which
       // now match `canonicalPath`, so the membership survives unchanged.
@@ -743,34 +783,43 @@ export function apply(ctx) {
         ctx.logger.warn(`session-toolkit: projection cache cleanup after moving workspace failed: ${messageOf(error)}`)
       }
 
+      // Metadata is durable. A cleanup error must never trigger a rollback
+      // that discards the only complete copy of the user's files.
+      let cleanupPath
+      if (move.holding) {
+        try { await fs.rm(move.holding, { recursive: true, force: true }) } catch (error) {
+          cleanupPath = move.holding
+          ctx.logger.warn(`session-toolkit: check leftover files at ${cleanupPath}: ${messageOf(error)}`)
+        }
+      }
       return {
         workspaceId,
+        ...(cleanupPath ? { cleanupPath } : {}),
         title: workspace.title,
         path: canonicalPath,
         previousPath: sourcePath,
         sessionCount: moved.length,
       }
     } catch (error) {
-      let rollbackError
-      try {
-        if (projectMoved) {
-          await fs.rename(newProjectDir, oldProjectDir)
-          projectMoved = false
-        }
-        for (const entry of rewritten.reverse()) {
-          try { await rewriteSessionLogCwd(entry.path, entry.previousCwd) } catch (restoreError) { rollbackError = restoreError }
-        }
-        if (workspaceMoved) {
-          await fs.rename(targetPath, sourcePath)
-          workspaceMoved = false
-        }
-        if (indexReplaced) {
-          const freshAfterRollback = await ctx.sessionPersistence.list()
-          await ctx.workspaceRegistry.replaceHeaderIndex(freshAfterRollback.map((snapshot) => snapshot.header))
-        }
-      } catch (restoreFailure) {
-        rollbackError = restoreFailure
+      const failures = []
+      const restore = async (operation) => {
+        try { await operation() } catch (failure) { failures.push(messageOf(failure)) }
       }
+      if (projectMoved) await restore(() => fs.rename(newProjectDir, oldProjectDir))
+      if (!failures.length) {
+        for (const entry of rewritten.reverse()) {
+          await restore(() => rewriteSessionLogCwd(entry.path, entry.previousCwd, entry.id))
+        }
+      }
+      await restore(() => undoDirectory(sourcePath, targetPath, move))
+      if (indexReplaced) await restore(async () => {
+        const persisted = await ctx.sessionPersistence.list()
+        await ctx.workspaceRegistry.replaceHeaderIndex([
+          ...persisted.map((snapshot) => snapshot.header),
+          ...ctx.sessions.list().map((session) => session.header),
+        ])
+      })
+      const rollbackError = failures.length ? failures.join('; ') : undefined
       if (error instanceof HardDeleteError) {
         const details = rollbackError === undefined ? error.details : { ...error.details, rollbackError: messageOf(rollbackError) }
         throw new HardDeleteError(error.code, error.message, details)

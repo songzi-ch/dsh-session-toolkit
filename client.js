@@ -166,6 +166,8 @@ window.__ModuleLoader__.load({
       relocNestedSessions: '这个目录里还有属于其它目录的会话，为了安全没有移动。',
       relocUnsupported: '这些会话的存储格式不支持搬移。',
       relocFailed: '搬移失败：{message}',
+      relocCleanup: '工作区已搬到 {path}。旧副本清理未完成，请核对 {backup}，无需重复搬移。',
+      relocRollback: '搬移失败且回滚未完成，请检查文件后再操作：{message}',
       relocSuccess: '已把工作区搬到：{path}',
       relocPickFailed: '打开目录选择器失败：{message}',
     }
@@ -310,6 +312,8 @@ window.__ModuleLoader__.load({
       relocNestedSessions: 'This folder contains sessions from another directory, so nothing was moved.',
       relocUnsupported: 'The storage format of these sessions cannot be moved.',
       relocFailed: 'Move failed: {message}',
+      relocCleanup: 'Workspace moved to {path}. Check leftover files at {backup}. Do not repeat the move.',
+      relocRollback: 'Move failed and rollback was incomplete. Check your files: {message}',
       relocSuccess: 'Moved the workspace to {path}',
       relocPickFailed: 'Could not open the directory picker: {message}',
     }
@@ -1219,6 +1223,9 @@ window.__ModuleLoader__.load({
 
         const relocateErrorText = (failure) => {
           const details = failure && failure.details ? failure.details : {}
+          if (details.rollbackError || details.rollbackFailed) {
+            return ts('relocRollback', { message: details.rollbackError || failure.message })
+          }
           switch (failure && failure.code) {
             case 'session-toolkit/workspace-busy': {
               const ids = Array.isArray(details.sessionIds) ? details.sessionIds : []
@@ -1308,7 +1315,11 @@ window.__ModuleLoader__.load({
             const moved = result.value
             relocateSetSnapshot({ ...relocateSnapshot, open: false, busy: false, error: null, newPath: '' })
             try { await ctx.sessions.refresh() } catch (error) { console.warn('[session-toolkit] session list refresh after workspace move failed:', error) }
-            ctx.contextMenus.notify(ts('relocSuccess', { path: moved.path }), true)
+            if (moved.cleanupPath) {
+              ctx.contextMenus.notify(ts('relocCleanup', { path: moved.path, backup: moved.cleanupPath }), false)
+            } else {
+              ctx.contextMenus.notify(ts('relocSuccess', { path: moved.path }), true)
+            }
           } catch (error) {
             if (relocateSnapshot.open && relocateSnapshot.workspaceId === current.workspaceId) {
               relocateSetSnapshot({
