@@ -75,6 +75,7 @@ dsh plugin --profile desktop add "C:\path\to\session-toolkit-plugin"
 
 - 任务状态检测在浏览器端通过 `ctx.uiSession.sessionStatus` 完成，不写会话日志。
 - 提示音用 Web Audio 合成，不需要音频文件；浏览器要求先有一次点击或按键才允许出声，页面加载后的第一次提醒可能没有声音。Electron 通常不受限。
+- 兼容 DSH `>=0.3.0-rc.4 <0.5.0`（已在 `0.3.0-rc.5` 与 `0.4.0-rc.1` 上核对 `agentLoop.lifecycle(<sessionId>)` 生命周期标签仍存在）。
 - 桌宠集成是可选的：没装 `dsh-pet` 或接口不兼容时只在控制台记录警告。若桌宠在睡觉 / 被其他插件占用 / 锁屏，dsh-pet 会拒绝该指令，本插件不会强制唤醒它。
 - 侧栏行高亮使用宿主行属性 `data-row-key` 与 `:has()`，需要较新的 Chromium / Firefox / Electron。
 - 设置面板的界面色用 `--dsw-alias-*` 主题 token；侧栏徽标用固定的语义色：阶段任务蓝 `#2563eb`、已完成绿 `#16a34a`、失败红 `#dc2626`。
