@@ -3,8 +3,8 @@
  *
  * Merges the former "hard delete" and "task alerts" bundle into one plugin:
  *   - context-menu permanent deletion of a Session or a Workspace;
- *   - a chime, popup card, tinted sidebar row and desktop-pet shout when a
- *     Session finishes, fails, or waits for review / approval / an answer;
+ *   - a chime, Windows notification, stage/done/failed tinted sidebar row and
+ *     desktop-pet shout when a Session finishes, fails, or pauses at a stage;
  *   - a settings panel in Settings and on the bundle page that reads and
  *     writes the Host Config form (volatile fields, live updates).
  */
@@ -19,11 +19,11 @@ window.__ModuleLoader__.load({
     const CHANNEL = '/session-toolkit'
     const PET_BASE = '/dsh-pet-7340'
     const CONFIG_NS_HINT = 'session-toolkit'
-    const ALERT_TTL_MS = 12000
+    const STAGE_KINDS = new Set(['review', 'approval', 'question'])
     const RECENT_TTL_MS = 30000
     const PET_COALESCE_MS = 140
     const PET_CONFIG_TTL_MS = 60000
-    const MAX_ALERTS = 4
+    const highlightFamily = (kind) => kind == null ? null : (STAGE_KINDS.has(kind) ? 'stage' : (kind === 'failed' ? 'failed' : 'done'))
 
     const zh = {
       untitled: '未命名',
@@ -67,15 +67,15 @@ window.__ModuleLoader__.load({
       activeSchedule: '定时提醒',
       activeOther: '其它任务',
       'title.done': '任务已完成',
-      'title.failed': '任务出错',
-      'title.review': '待审查',
-      'title.approval': '待批准',
-      'title.question': '待回答',
+      'title.failed': '任务失败',
+      'title.stage': '阶段任务',
+      'title.stage.review': '阶段任务 · 待审查',
+      'title.stage.approval': '阶段任务 · 待批准',
+      'title.stage.question': '阶段任务 · 待回答',
       'badge.done': '已完成',
-      'badge.failed': '出错',
-      'badge.review': '待审查',
-      'badge.approval': '待批准',
-      'badge.question': '待回答',
+      'badge.failed': '失败',
+      'badge.stage': '阶段任务',
+
       'hint.open': '点击查看会话',
       'pet.done': '任务已完成！',
       'pet.failed': '任务出错了…',
@@ -85,17 +85,22 @@ window.__ModuleLoader__.load({
       'settings.nav': '会话工具箱',
       'settings.lead': '「彻底删除」和「任务提醒」合在一个插件里。修改下面的选项后点“保存”，立即生效。',
       'settings.alertsTitle': '任务提醒',
-      'settings.alertsHint': '任务完成或需要你处理时：播放提示音、弹出提醒卡片、给侧栏行上色，并让桌宠喊一句。',
+      'settings.alertsHint': '任务完成、失败或停在阶段任务时：播放提示音、弹出 Windows 系统通知、给侧栏行上色，并让桌宠喊一句。',
       'settings.master': '启用任务提醒',
-      'settings.masterDesc': '总开关。关闭后不播放提示音、不弹窗、不高亮，也不叫桌宠。',
+      'settings.masterDesc': '总开关。关闭后不播放提示音、不弹系统通知、不高亮，也不叫桌宠。',
       'settings.sound': '提示音',
       'settings.soundDesc': '任务完成、出错或待处理时，播放一段合成的提示音。',
       'settings.volume': '音量',
       'settings.volumeDesc': '提示音的音量（0–100%）。',
-      'settings.popup': '弹窗卡片',
-      'settings.popupDesc': '在屏幕右上角弹出可点击的提醒卡片，约 12 秒后自动收起。',
+      'settings.popup': 'Windows 系统通知',
+      'settings.popupDesc': '用 Windows 原生通知弹窗提醒，点击可直达对应会话（需允许通知权限）。',
       'settings.rowHighlight': '侧栏行高亮',
-      'settings.rowHighlightDesc': '给侧栏会话行加彩色底纹，并显示「已完成 / 待审查」徽标。',
+      'settings.rowHighlightDesc': '按阶段任务（蓝）/ 已完成（绿）/ 失败（红）给侧栏会话行着色并显示徽标。',
+      'settings.notificationGranted': 'Windows 系统通知已授权。',
+      'settings.notificationDenied': '系统通知权限被拒绝，请在 Windows 通知设置或站点权限中允许。',
+      'settings.notificationPrompt': '首次提醒时会申请 Windows 系统通知权限。',
+      'settings.testNotify': '发送测试通知',
+      'settings.testNotifyBody': '这是会话工具箱的 Windows 通知测试',
       'settings.pet': '桌宠喊话',
       'settings.petDesc': '让 dsh-pet 桌宠跑到屏幕中间，喊出「任务已完成！」等提示（需安装 dsh-pet）。',
       'settings.deleteTitle': '彻底删除',
@@ -203,14 +208,13 @@ window.__ModuleLoader__.load({
       activeOther: 'other work',
       'title.done': 'Task complete',
       'title.failed': 'Task failed',
-      'title.review': 'Review needed',
-      'title.approval': 'Approval needed',
-      'title.question': 'Answer needed',
+      'title.stage': 'Stage task',
+      'title.stage.review': 'Stage task · Review needed',
+      'title.stage.approval': 'Stage task · Approval needed',
+      'title.stage.question': 'Stage task · Answer needed',
       'badge.done': 'Done',
       'badge.failed': 'Failed',
-      'badge.review': 'Review',
-      'badge.approval': 'Approve',
-      'badge.question': 'Answer',
+      'badge.stage': 'Stage',
       'hint.open': 'Click to open the session',
       'pet.done': 'Task complete!',
       'pet.failed': 'The task failed…',
@@ -220,17 +224,22 @@ window.__ModuleLoader__.load({
       'settings.nav': 'Session toolkit',
       'settings.lead': 'Hard delete and task alerts live in one plugin. Change the options below and click Save — changes apply immediately.',
       'settings.alertsTitle': 'Task alerts',
-      'settings.alertsHint': 'When a task finishes or needs your attention: play a chime, show a popup card, tint the sidebar row, and send the pet to shout.',
+      'settings.alertsHint': 'When a task finishes, fails, or pauses at a stage: play a chime, show a Windows notification, tint the sidebar row, and send the pet to shout.',
       'settings.master': 'Enable task alerts',
-      'settings.masterDesc': 'Master switch. Off means no chime, popup, sidebar highlight, or pet shout.',
+      'settings.masterDesc': 'Master switch. Off means no chime, Windows notification, sidebar highlight, or pet shout.',
       'settings.sound': 'Chime',
       'settings.soundDesc': 'Play a synthesized chime when a task completes, fails, or waits for you.',
       'settings.volume': 'Volume',
       'settings.volumeDesc': 'Chime volume (0–100%).',
-      'settings.popup': 'Popup card',
-      'settings.popupDesc': 'Show a clickable card in the top-right corner for about 12 seconds.',
+      'settings.popup': 'Windows notification',
+      'settings.popupDesc': 'Show a native Windows notification that opens the session when clicked (requires notification permission).',
       'settings.rowHighlight': 'Sidebar highlight',
-      'settings.rowHighlightDesc': 'Tint the session row and show a Done / Review badge.',
+      'settings.rowHighlightDesc': 'Tint the session row and show a Stage (blue) / Done (green) / Failed (red) badge.',
+      'settings.notificationGranted': 'Windows notifications are allowed.',
+      'settings.notificationDenied': 'Notification permission was denied; allow it in Windows or site settings.',
+      'settings.notificationPrompt': 'Windows notification permission is requested on the first alert.',
+      'settings.testNotify': 'Send test notification',
+      'settings.testNotifyBody': 'Windows notification test from Session toolkit',
       'settings.pet': 'Desktop-pet shout',
       'settings.petDesc': 'Send the dsh-pet companion to the screen centre to shout “Task complete!” etc. Requires dsh-pet.',
       'settings.deleteTitle': 'Hard delete',
@@ -368,52 +377,7 @@ window.__ModuleLoader__.load({
 }
 .dsh-hd-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 
-/* ---------- task-alert popup cards ---------- */
-.dsh-ta-layer {
-  position: fixed; right: 16px; top: calc(16px + env(safe-area-inset-top, 0px));
-  z-index: 9000; display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
-  width: min(420px, calc(100vw - 32px)); box-sizing: border-box; pointer-events: none;
-  font-family: inherit;
-}
-.dsh-ta-toast {
-  --ta-accent: #16a34a; --ta-tint: rgba(22, 163, 74, .20);
-  pointer-events: auto; position: relative; display: flex; align-items: stretch; width: 100%;
-  border-radius: 14px; overflow: hidden; box-sizing: border-box;
-  background: var(--dsw-alias-bg-layer-2, #232323); color: var(--dsw-alias-label-primary, #fff);
-  border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, .35));
-  box-shadow: 0 12px 34px rgba(0, 0, 0, .30);
-  animation: dsh-ta-in .28s cubic-bezier(.2, .9, .3, 1);
-}
-.dsh-ta-toast::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--ta-accent); }
-.dsh-ta-toast--done { --ta-accent: #16a34a; --ta-tint: rgba(22, 163, 74, .22); }
-.dsh-ta-toast--failed { --ta-accent: #dc2626; --ta-tint: rgba(220, 38, 38, .22); }
-.dsh-ta-toast--review, .dsh-ta-toast--approval, .dsh-ta-toast--question { --ta-accent: #f59e0b; --ta-tint: rgba(245, 158, 11, .24); }
-@keyframes dsh-ta-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .dsh-ta-toast { animation: none; } }
-.dsh-ta-open {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px;
-  padding: 13px 6px 13px 18px; border: 0; margin: 0; background: linear-gradient(90deg, var(--ta-tint), transparent 78%);
-  color: inherit; text-align: left; font: inherit; cursor: pointer; border-radius: 0;
-}
-.dsh-ta-open:hover { background: linear-gradient(90deg, var(--ta-tint), var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, .12))); }
-.dsh-ta-open:focus-visible, .dsh-ta-close:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d9fff); outline-offset: -2px; }
-.dsh-ta-icon {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 38px; height: 38px; border-radius: 50%; background: var(--ta-accent); color: #fff;
-}
-.dsh-ta-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dsh-ta-title { font-size: 16px; line-height: 22px; font-weight: 650; }
-.dsh-ta-session { font-size: 13px; line-height: 19px; color: var(--dsw-alias-label-secondary, #bbb); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.dsh-ta-hint { font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-secondary, #aaa); opacity: .8; }
-.dsh-ta-close {
-  flex: none; align-self: flex-start; width: 34px; height: 34px; margin: 4px 4px 0 0;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: 0; border-radius: 8px; background: transparent; cursor: pointer;
-  color: var(--dsw-alias-label-secondary, #bbb); font-size: 20px; line-height: 1; padding: 0;
-}
-.dsh-ta-close:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, .14)); color: var(--dsw-alias-label-primary, #fff); }
-
-/* Trailing-slot badge beside the session's time label. */
+/* ---------- task-alert sidebar badges ---------- */
 .dsh-ta-badge {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   height: 18px; padding: 0 7px; border-radius: 999px;
@@ -421,11 +385,12 @@ window.__ModuleLoader__.load({
 }
 .dsh-ta-badge--done { background: #16a34a; color: #fff; }
 .dsh-ta-badge--failed { background: #dc2626; color: #fff; }
-.dsh-ta-badge--review, .dsh-ta-badge--approval, .dsh-ta-badge--question { background: #f59e0b; color: #201500; }
+.dsh-ta-badge--stage { background: #2563eb; color: #fff; }
 
 /* Row tint: the badge sits inside the host's session row, so :has() can light
    the whole row without touching the host component. Selected rows keep their
-   own background; the badge still marks them. */
+   own background; the badge still marks them. Three distinct families:
+   stage = blue, done = green, failed = red. */
 [role="treeitem"][data-row-key^="session:"]:has(.dsh-ta-badge--done):not([aria-selected="true"]) {
   background: linear-gradient(90deg, rgba(22, 163, 74, .34), rgba(22, 163, 74, .08));
   box-shadow: inset 3px 0 0 0 #16a34a;
@@ -434,9 +399,9 @@ window.__ModuleLoader__.load({
   background: linear-gradient(90deg, rgba(220, 38, 38, .34), rgba(220, 38, 38, .08));
   box-shadow: inset 3px 0 0 0 #dc2626;
 }
-[role="treeitem"][data-row-key^="session:"]:has(.dsh-ta-badge--review, .dsh-ta-badge--approval, .dsh-ta-badge--question):not([aria-selected="true"]) {
-  background: linear-gradient(90deg, rgba(245, 158, 11, .34), rgba(245, 158, 11, .08));
-  box-shadow: inset 3px 0 0 0 #f59e0b;
+[role="treeitem"][data-row-key^="session:"]:has(.dsh-ta-badge--stage):not([aria-selected="true"]) {
+  background: linear-gradient(90deg, rgba(37, 99, 235, .34), rgba(37, 99, 235, .08));
+  box-shadow: inset 3px 0 0 0 #2563eb;
 }
 
 /* ---------- settings panel ---------- */
@@ -501,14 +466,6 @@ window.__ModuleLoader__.load({
 .dsh-rl-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 `
 
-    function replyGlyph(kind) {
-      const common = { width: 21, height: 21, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
-      if (kind === 'done') return h('svg', common, h('path', { d: 'M5 12.5l4.4 4.4L19 7.5' }))
-      if (kind === 'failed') return h('svg', common, h('path', { d: 'M8 8l8 8M16 8l-8 8' }))
-      if (kind === 'question') return h('svg', common, h('path', { d: 'M9.2 9a3 3 0 1 1 4.6 2.5c-1.1.8-1.8 1.3-1.8 2.7' }), h('path', { d: 'M12 17.6v.2' }))
-      return h('svg', common, h('path', { d: 'M12 4.2l8.6 15H3.4L12 4.2z' }), h('path', { d: 'M12 9.6v4.1' }), h('path', { d: 'M12 16.5v.2' }))
-    }
-
     const DEFAULT_SETTINGS = Object.freeze({
       alertsEnabled: true,
       soundEnabled: true,
@@ -550,7 +507,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        let snapshot = { alerts: [], recent: {}, config: normalizeSettings(null), configMeta: null }
+        let snapshot = { recent: {}, config: normalizeSettings(null), configMeta: null }
         const subscribers = new Set()
         const notify = () => {
           for (const fn of [...subscribers]) {
@@ -625,12 +582,7 @@ window.__ModuleLoader__.load({
         // ---------------------------------------------------------------
         // Alert list / row recent-flash helpers
         // ---------------------------------------------------------------
-        let nextAlertId = 0
-        const dismissAlert = (id) => {
-          if (!snapshot.alerts.some((alert) => alert.id === id)) return
-          snapshot = { ...snapshot, alerts: snapshot.alerts.filter((alert) => alert.id !== id) }
-          notify()
-        }
+
         const clearRecent = (sessionId) => {
           if (!Object.prototype.hasOwnProperty.call(snapshot.recent, sessionId)) return
           const rest = { ...snapshot.recent }
@@ -682,17 +634,17 @@ window.__ModuleLoader__.load({
           osc.start(at)
           osc.stop(at + duration + 0.05)
         }
-        const playSound = (kind, volume) => {
+        const playSound = (family, volume) => {
           try {
             const ac = getAudioContext()
             if (ac === null) return
             const render = () => {
               const at = ac.currentTime + 0.03
-              const tones = kind === 'done'
+              const tones = family === 'done'
                 ? [[659.25, 0, 0.42], [783.99, 0.115, 0.42], [1046.5, 0.23, 0.6]]
-                : kind === 'failed'
+                : family === 'failed'
                   ? [[392, 0, 0.28], [311.13, 0.14, 0.28], [233.08, 0.28, 0.45]]
-                  : [[880, 0, 0.24], [880, 0.19, 0.34]]
+                  : [[587.33, 0, 0.24], [880, 0.2, 0.34]]
               for (const [freq, offset, length] of tones) note(ac, freq, at + offset, length, volume)
             }
             if (ac.state === 'suspended') {
@@ -771,17 +723,81 @@ window.__ModuleLoader__.load({
         // ---------------------------------------------------------------
         // Alert dispatch
         // ---------------------------------------------------------------
+        // ---------------------------------------------------------------
+        // Windows native notification (Web Notification API; Electron grants
+        // the non-media "notifications" permission on this desktop session).
+        // ---------------------------------------------------------------
+        let notifyPermission = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
+        const notifySubscribers = new Set()
+        const notifyGetSnapshot = () => notifyPermission
+        const notifySubscribe = (fn) => {
+          notifySubscribers.add(fn)
+          return () => { notifySubscribers.delete(fn) }
+        }
+        const setNotifyPermission = (value) => {
+          if (notifyPermission === value) return
+          notifyPermission = value
+          for (const fn of [...notifySubscribers]) {
+            try { fn() } catch (error) { console.warn('[session-toolkit] notify subscriber failed:', error) }
+          }
+        }
+        const ensureNotificationPermission = async () => {
+          if (typeof Notification === 'undefined') return 'unsupported'
+          if (Notification.permission !== 'default') {
+            setNotifyPermission(Notification.permission)
+            return Notification.permission
+          }
+          try {
+            const granted = await Notification.requestPermission()
+            setNotifyPermission(granted)
+            return granted
+          } catch (error) {
+            console.warn('[session-toolkit] notification permission failed:', error instanceof Error ? error.message : String(error))
+            return 'denied'
+          }
+        }
+        const openSession = (sessionId) => {
+          try { ctx.uiWorkspace.openSession(sessionId) }
+          catch (error) { console.warn('[session-toolkit] could not open the session:', error) }
+        }
+        const notificationTitle = (kind) => STAGE_KINDS.has(kind)
+          ? ts('title.stage.' + kind)
+          : ts('title.' + (kind === 'failed' ? 'failed' : 'done'))
+        const showWindowsNotification = (kind, sessionId, title) => {
+          if (typeof Notification === 'undefined') return
+          const family = highlightFamily(kind)
+          try {
+            const toast = new Notification(notificationTitle(kind), {
+              body: title + (sessionId === null ? '' : '\n' + ts('hint.open')),
+              tag: 'session-toolkit:' + (sessionId === null ? 'test' : sessionId) + ':' + family,
+              silent: true,
+            })
+            if (sessionId !== null) toast.onclick = () => {
+              try { window.focus() } catch { /* ignore */ }
+              openSession(sessionId)
+              toast.close()
+            }
+            toast.onerror = () => console.warn('[session-toolkit] Windows notification failed')
+          } catch (error) {
+            console.warn('[session-toolkit] could not show Windows notification:', error instanceof Error ? error.message : String(error))
+          }
+        }
+
+        // ---------------------------------------------------------------
+        // Alert dispatch
+        // ---------------------------------------------------------------
         const pushAlert = (kind, sessionId) => {
           const config = snapshot.config
           if (!config.alertsEnabled) return
+          const family = highlightFamily(kind)
           if (config.popupEnabled) {
-            const alert = { id: ++nextAlertId, kind, sessionId, title: titleOf(sessionId) }
-            snapshot = { ...snapshot, alerts: [...snapshot.alerts, alert].slice(-MAX_ALERTS) }
-            notify()
-            later(() => dismissAlert(alert.id), ALERT_TTL_MS)
+            const sessionTitle = titleOf(sessionId)
+            void ensureNotificationPermission().then((permission) => {
+              if (permission === 'granted') showWindowsNotification(kind, sessionId, sessionTitle)
+            })
           }
-          if (config.rowHighlight) markRecent(sessionId, kind)
-          if (config.soundEnabled) playSound(kind, config.soundVolume)
+          if (config.rowHighlight) markRecent(sessionId, family)
+          if (config.soundEnabled) playSound(family, config.soundVolume)
           if (config.petEnabled) schedulePetShout(kind)
         }
 
@@ -873,6 +889,7 @@ window.__ModuleLoader__.load({
 
         // Load the saved volatile Config form once at startup. The settings
         // descriptor can arrive a moment after the client plugin; retry once.
+        void refreshConfig().then((cfg) => { if (cfg.popupEnabled) return ensureNotificationPermission() }).catch(() => {})
         const initialConfigLoad = refreshConfig().catch((error) => {
           console.warn('[session-toolkit] could not read settings:', error instanceof Error ? error.message : String(error))
           later(() => { void refreshConfig().catch(() => {}) }, 2000)
@@ -1675,44 +1692,6 @@ window.__ModuleLoader__.load({
           )
         }
 
-        function AlertOverlay() {
-          React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
-          const state = React.useSyncExternalStore(subscribe, getShot, getShot)
-          const openSession = (sessionId) => {
-            try {
-              ctx.uiWorkspace.openSession(sessionId)
-            } catch (error) {
-              console.warn('[session-toolkit] could not open the session:', error)
-            }
-          }
-          return createPortal([
-            h('style', { key: 'style' }, CSS),
-            h('div', { key: 'layer', className: 'dsh-ta-layer' },
-              state.alerts.map((alert) => h('div', {
-                key: alert.id,
-                className: 'dsh-ta-toast dsh-ta-toast--' + alert.kind,
-                role: 'alert',
-              },
-                h('button', {
-                  type: 'button', className: 'dsh-ta-open',
-                  onClick: () => { openSession(alert.sessionId); dismissAlert(alert.id) },
-                },
-                  h('span', { className: 'dsh-ta-icon' }, replyGlyph(alert.kind)),
-                  h('span', { className: 'dsh-ta-text' },
-                    h('span', { className: 'dsh-ta-title' }, ts('title.' + alert.kind)),
-                    h('span', { className: 'dsh-ta-session' }, alert.title),
-                    h('span', { className: 'dsh-ta-hint' }, ts('hint.open')),
-                  ),
-                ),
-                h('button', {
-                  type: 'button', className: 'dsh-ta-close', 'aria-label': ts('close'),
-                  onClick: () => { dismissAlert(alert.id) },
-                }, '×'),
-              )),
-            ),
-          ], document.body)
-        }
-
         function RowBadge({ sessionId }) {
           const state = React.useSyncExternalStore(subscribe, getShot, getShot)
           const table = React.useSyncExternalStore(statusSubscribe, statusGetShot, statusGetShot)
@@ -1723,11 +1702,13 @@ window.__ModuleLoader__.load({
           if (status !== undefined && status.pendingInteraction) kind = normalizePendingKind(status.pendingInteraction.kind)
           else if (status !== undefined && status.completionUnread) kind = status.completionFailed ? 'failed' : 'done'
           else if (recent !== undefined) kind = recent.kind
-          if (kind === null) return null
+          const family = highlightFamily(kind)
+          if (family === null) return null
+          const title = kind !== null && STAGE_KINDS.has(kind) ? ts('title.stage.' + kind) : ts('title.' + family)
           return h('span', {
-            className: 'dsh-ta-badge dsh-ta-badge--' + kind,
-            title: ts('title.' + kind),
-          }, ts('badge.' + kind))
+            className: 'dsh-ta-badge dsh-ta-badge--' + family,
+            title,
+          }, ts('badge.' + family))
         }
 
         function ToggleRow({ label, desc, checked, disabled, onChange }) {
@@ -1764,6 +1745,7 @@ window.__ModuleLoader__.load({
         function SettingsPanel() {
           React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
           const state = React.useSyncExternalStore(subscribe, getShot, getShot)
+          const permission = React.useSyncExternalStore(notifySubscribe, notifyGetSnapshot, notifyGetSnapshot)
           const [draft, setDraft] = React.useState(null)
           const [loading, setLoading] = React.useState(true)
           const [saving, setSaving] = React.useState(false)
@@ -1842,6 +1824,8 @@ window.__ModuleLoader__.load({
                 checked: draft.popupEnabled, disabled: alertsOff || saving,
                 onChange: (checked) => update('popupEnabled', checked),
               }),
+              h('p', { className: 'dsh-st-muted' }, permission === 'granted' ? ts('settings.notificationGranted') : permission === 'denied' ? ts('settings.notificationDenied') : ts('settings.notificationPrompt')),
+              h('button', { type: 'button', className: 'dsh-st-btn dsh-st-btn-outline', disabled: alertsOff || saving || permission !== 'granted', onClick: () => { void ensureNotificationPermission().then((p) => { if (p === 'granted') showWindowsNotification('done', null, ts('settings.testNotifyBody')) }) } }, ts('settings.testNotify')),
               h(ToggleRow, {
                 label: ts('settings.rowHighlight'), desc: ts('settings.rowHighlightDesc'),
                 checked: draft.rowHighlight, disabled: alertsOff || saving,
@@ -1908,9 +1892,6 @@ window.__ModuleLoader__.load({
           name: 'shell.overlay', id: 'session-toolkit.relocate', order: 9000,
         }, RelocateDialog))
 
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-          name: 'shell.overlay', id: 'session-toolkit.alerts', order: 9000,
-        }, AlertOverlay))
 
         ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
           name: 'sidebar.session.row.trailing', id: 'session-toolkit.row-badge', order: 10,
