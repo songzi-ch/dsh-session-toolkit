@@ -1298,7 +1298,7 @@ window.__ModuleLoader__.load({
               if (permission === 'granted') showWindowsNotification(kind, sessionId, sessionTitle)
             })
           }
-          if (config.rowHighlight) markRecent(sessionId, family)
+          if (config.rowHighlight) markRecent(sessionId, kind)
           if (config.soundEnabled) playSound(family, config.soundVolume)
           if (config.petEnabled) schedulePetShout(kind)
         }
