@@ -99,6 +99,11 @@ window.__ModuleLoader__.load({
       'settings.notificationGranted': 'Windows 系统通知已授权。',
       'settings.notificationDenied': '系统通知权限被拒绝，请在 Windows 通知设置或站点权限中允许。',
       'settings.notificationPrompt': '首次提醒时会申请 Windows 系统通知权限。',
+      'settings.requestPermission': '申请权限',
+      'settings.notifyHint': '选择任务状态变化时如何提醒你',
+      'settings.highlightLegend': '高亮图例 · 点击「测试」可试发对应 Windows 通知',
+      'settings.dirty': '有未保存的更改',
+      'settings.version': 'v1.3.0',
       'settings.testNotify': '发送测试通知',
       'settings.testNotifyBody': '这是会话工具箱的 Windows 通知测试',
       'settings.pet': '桌宠喊话',
@@ -238,6 +243,11 @@ window.__ModuleLoader__.load({
       'settings.notificationGranted': 'Windows notifications are allowed.',
       'settings.notificationDenied': 'Notification permission was denied; allow it in Windows or site settings.',
       'settings.notificationPrompt': 'Windows notification permission is requested on the first alert.',
+      'settings.requestPermission': 'Grant permission',
+      'settings.notifyHint': 'Choose how you are notified when a task changes state',
+      'settings.highlightLegend': 'Highlight legend · click Test to preview the matching Windows notification',
+      'settings.dirty': 'Unsaved changes',
+      'settings.version': 'v1.3.0',
       'settings.testNotify': 'Send test notification',
       'settings.testNotifyBody': 'Windows notification test from Session toolkit',
       'settings.pet': 'Desktop-pet shout',
@@ -405,11 +415,17 @@ window.__ModuleLoader__.load({
 }
 
 /* ---------- settings panel ---------- */
-.dsh-st-panel { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 780px; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
-.dsh-st-lead { margin: 0; color: var(--dsw-alias-label-secondary); }
-.dsh-st-card { border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3)); border-radius: var(--dsw-radius-lg, 12px); padding: 16px 18px; background: var(--dsw-alias-bg-layer-1, rgba(128,128,128,.06)); display: flex; flex-direction: column; gap: 4px; }
-.dsh-st-card-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
-.dsh-st-card-title { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; }
+.dsh-st-panel { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 820px; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
+.dsh-st-header { display: flex; align-items: center; gap: 12px; }
+.dsh-st-header-icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: linear-gradient(135deg, rgba(37, 99, 235, .24), rgba(22, 163, 74, .16)); color: var(--dsw-alias-brand-primary); }
+.dsh-st-header-body { flex: 1 1 auto; min-width: 0; }
+.dsh-st-header-title { margin: 0; font-size: 17px; line-height: 24px; font-weight: 650; }
+.dsh-st-header-sub { margin: 0; font-size: 12.5px; line-height: 19px; color: var(--dsw-alias-label-secondary); }
+.dsh-st-version { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; color: var(--dsw-alias-label-secondary); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2, rgba(128,128,128,.32)); }
+.dsh-st-card { border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.3)); border-radius: var(--dsw-radius-lg, 12px); padding: 16px 20px 18px; background: var(--dsh-alias-bg-layer-1, var(--dsw-alias-bg-layer-1, rgba(128,128,128,.06))); display: flex; flex-direction: column; gap: 4px; }
+.dsh-st-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.dsh-st-card-icon { flex: none; width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); color: var(--dsw-alias-brand-primary); }
+.dsh-st-card-title { margin: 0; font-size: 15.5px; line-height: 22px; font-weight: 600; }
 .dsh-st-card-sub { margin: 0; font-size: 12.5px; line-height: 19px; color: var(--dsw-alias-label-secondary); }
 .dsh-st-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 7px 0; }
 .dsh-st-row--disabled { opacity: .55; }
@@ -421,6 +437,27 @@ window.__ModuleLoader__.load({
 .dsh-st-slider-wrap { flex: none; display: flex; align-items: center; gap: 10px; }
 .dsh-st-slider { width: 170px; accent-color: var(--dsw-alias-brand-primary); }
 .dsh-st-slider-value { min-width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+.dsh-st-group { margin: 2px 0 0 14px; padding-left: 16px; border-left: 2px solid var(--dsw-alias-border-l2, rgba(128,128,128,.28)); display: flex; flex-direction: column; gap: 2px; }
+.dsh-st-perm-row { display: flex; align-items: center; gap: 8px; padding: 0 0 8px; flex-wrap: wrap; }
+.dsh-st-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.dsh-st-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.dsh-st-pill--ok { color: #16a34a; background: rgba(22, 163, 74, .14); }
+.dsh-st-pill--prompt { color: #d97706; background: rgba(245, 158, 11, .16); }
+.dsh-st-pill--denied { color: #dc2626; background: rgba(220, 38, 38, .14); }
+.dsh-st-inline-btn { height: 26px; padding: 0 10px; border-radius: 7px; border: none; font: inherit; font-size: 12px; cursor: pointer; background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); color: var(--dsw-alias-label-primary); }
+.dsh-st-inline-btn:hover:not(:disabled) { filter: brightness(1.1); }
+.dsh-st-inline-btn:disabled { opacity: .4; cursor: not-allowed; }
+.dsh-st-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 6px 0 8px; }
+@media (max-width: 620px) { .dsh-st-legend { grid-template-columns: 1fr; } }
+.dsh-st-legend-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.28)); background: linear-gradient(90deg, var(--st-tint), transparent 78%); box-sizing: border-box; }
+.dsh-st-legend-item--stage { --st-color: #2563eb; --st-tint: rgba(37, 99, 235, .18); }
+.dsh-st-legend-item--done { --st-color: #16a34a; --st-tint: rgba(22, 163, 74, .18); }
+.dsh-st-legend-item--failed { --st-color: #dc2626; --st-tint: rgba(220, 38, 38, .18); }
+.dsh-st-legend-label { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 550; white-space: nowrap; }
+.dsh-st-legend-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--st-color); box-shadow: 0 0 0 3px rgba(255, 255, 255, .08); }
+.dsh-st-legend-test { flex: none; height: 24px; padding: 0 9px; border-radius: 6px; border: none; background: var(--st-color); color: #fff; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.dsh-st-legend-test:disabled { opacity: .4; cursor: not-allowed; }
+.dsh-st-footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.2)); }
 .dsh-st-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dsh-st-actions-spacer { flex: 1 1 auto; }
 .dsh-st-btn { height: 32px; padding: 0 14px; border-radius: var(--dsw-radius-md, 8px); border: none; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; cursor: pointer; }
@@ -429,11 +466,13 @@ window.__ModuleLoader__.load({
 .dsh-st-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12)); }
 .dsh-st-btn-primary { background: var(--dsw-alias-brand-primary); color: #fff; }
 .dsh-st-btn-primary:hover:not(:disabled) { filter: brightness(1.05); }
-.dsh-st-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-st-btn:focus-visible, .dsh-st-inline-btn:focus-visible, .dsh-st-legend-test:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dsh-st-message { font-size: 12.5px; line-height: 18px; }
 .dsh-st-message--ok { color: var(--dsw-alias-state-success-primary); }
 .dsh-st-message--error { color: var(--dsw-alias-state-error-primary); }
 .dsh-st-muted { color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 19px; margin: 2px 0 0; }
+.dsh-st-dirty { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-st-dirty::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); }
 .dsh-st-divider { height: 1px; background: var(--dsw-alias-border-l1, rgba(128,128,128,.2)); margin: 5px 0; }
 
 /* ---------- move-to-workspace dialog ---------- */
@@ -1742,6 +1781,13 @@ window.__ModuleLoader__.load({
           )
         }
 
+        function StIcon({ name }) {
+          const common = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
+          if (name === 'bell') return h('svg', common, h('path', { d: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9' }), h('path', { d: 'M13.7 21a2 2 0 0 1-3.4 0' }))
+          if (name === 'trash') return h('svg', common, h('path', { d: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14' }))
+          return h('svg', common, h('circle', { cx: 12, cy: 12, r: 9 }), h('path', { d: 'M12 8v4l3 2' }))
+        }
+
         function SettingsPanel() {
           React.useSyncExternalStore(localeSubscribe, localeGetSnapshot)
           const state = React.useSyncExternalStore(subscribe, getShot, getShot)
@@ -1760,24 +1806,22 @@ window.__ModuleLoader__.load({
               setLoadError(error instanceof Error ? error.message : String(error)); setLoading(false)
             })
           }
-
           React.useEffect(() => { loadFromHost() }, [])
 
           const update = (key, value) => {
-            setDraft((prev) => prev === null ? prev : { ...prev, [key]: value })
+            setDraft((current) => current === null ? current : { ...current, [key]: value })
             setMessage(null)
           }
-
           const onSave = async () => {
-            if (draft === null || saving) return
             setSaving(true); setMessage(null)
             try {
-              const saved = await saveConfig(draft)
-              setDraft({ ...saved })
+              await saveConfig(draft)
               setMessage({ kind: 'ok', text: ts('settings.saved') })
             } catch (error) {
               setMessage({ kind: 'error', text: ts('settings.saveError', { message: error instanceof Error ? error.message : String(error) }) })
-            } finally { setSaving(false) }
+            } finally {
+              setSaving(false)
+            }
           }
 
           if (loading) return h('div', { className: 'dsh-st-panel' }, h('p', { className: 'dsh-st-lead', role: 'status' }, ts('settings.loading')))
@@ -1794,54 +1838,105 @@ window.__ModuleLoader__.load({
           const dirty = JSON.stringify(draft) !== JSON.stringify(config)
           const alertsOff = !draft.alertsEnabled
           const soundOff = alertsOff || !draft.soundEnabled
+          const permissionPill = permission === 'granted'
+            ? h('span', { className: 'dsh-st-pill dsh-st-pill--ok' }, ts('settings.notificationGranted'))
+            : permission === 'denied'
+              ? h('span', { className: 'dsh-st-pill dsh-st-pill--denied' }, ts('settings.notificationDenied'))
+              : h('span', { className: 'dsh-st-pill dsh-st-pill--prompt' }, ts('settings.notificationPrompt'))
+          const testNotification = (kind) => {
+            void ensureNotificationPermission().then((p) => {
+              if (p === 'granted') showWindowsNotification(kind, null, ts('settings.testNotifyBody'))
+            })
+          }
+          const legend = [
+            { family: 'stage', kind: 'question' },
+            { family: 'done', kind: 'done' },
+            { family: 'failed', kind: 'failed' },
+          ]
 
           return h('div', { className: 'dsh-st-panel' },
-            h('p', { className: 'dsh-st-lead' }, ts('settings.lead')),
+            h('div', { className: 'dsh-st-header' },
+              h('span', { className: 'dsh-st-header-icon' }, h(StIcon, { name: 'clock' })),
+              h('div', { className: 'dsh-st-header-body' },
+                h('h2', { className: 'dsh-st-header-title' }, ts('settings.nav')),
+                h('p', { className: 'dsh-st-header-sub' }, ts('settings.alertsHint')),
+              ),
+              h('span', { className: 'dsh-st-version' }, ts('settings.version')),
+            ),
 
             h('section', { className: 'dsh-st-card' },
               h('div', { className: 'dsh-st-card-head' },
-                h('h3', { className: 'dsh-st-card-title' }, ts('settings.alertsTitle')),
-                h('p', { className: 'dsh-st-card-sub' }, ts('settings.alertsHint')),
+                h('span', { className: 'dsh-st-card-icon' }, h(StIcon, { name: 'bell' })),
+                h('div', {},
+                  h('h3', { className: 'dsh-st-card-title' }, ts('settings.alertsTitle')),
+                  h('p', { className: 'dsh-st-card-sub' }, ts('settings.notifyHint')),
+                ),
               ),
               h(ToggleRow, {
                 label: ts('settings.master'), desc: ts('settings.masterDesc'),
                 checked: draft.alertsEnabled, disabled: saving,
                 onChange: (checked) => update('alertsEnabled', checked),
               }),
-              h('div', { className: 'dsh-st-divider' }),
-              h(ToggleRow, {
-                label: ts('settings.sound'), desc: ts('settings.soundDesc'),
-                checked: draft.soundEnabled, disabled: alertsOff || saving,
-                onChange: (checked) => update('soundEnabled', checked),
-              }),
-              h(SliderRow, {
-                label: ts('settings.volume'), desc: ts('settings.volumeDesc'),
-                value: draft.soundVolume, disabled: soundOff || saving,
-                onChange: (value) => update('soundVolume', value),
-              }),
-              h(ToggleRow, {
-                label: ts('settings.popup'), desc: ts('settings.popupDesc'),
-                checked: draft.popupEnabled, disabled: alertsOff || saving,
-                onChange: (checked) => update('popupEnabled', checked),
-              }),
-              h('p', { className: 'dsh-st-muted' }, permission === 'granted' ? ts('settings.notificationGranted') : permission === 'denied' ? ts('settings.notificationDenied') : ts('settings.notificationPrompt')),
-              h('button', { type: 'button', className: 'dsh-st-btn dsh-st-btn-outline', disabled: alertsOff || saving || permission !== 'granted', onClick: () => { void ensureNotificationPermission().then((p) => { if (p === 'granted') showWindowsNotification('done', null, ts('settings.testNotifyBody')) }) } }, ts('settings.testNotify')),
-              h(ToggleRow, {
-                label: ts('settings.rowHighlight'), desc: ts('settings.rowHighlightDesc'),
-                checked: draft.rowHighlight, disabled: alertsOff || saving,
-                onChange: (checked) => update('rowHighlight', checked),
-              }),
-              h(ToggleRow, {
-                label: ts('settings.pet'), desc: ts('settings.petDesc'),
-                checked: draft.petEnabled, disabled: alertsOff || saving,
-                onChange: (checked) => update('petEnabled', checked),
-              }),
+              h('div', { className: 'dsh-st-group' },
+                h(ToggleRow, {
+                  label: ts('settings.sound'), desc: ts('settings.soundDesc'),
+                  checked: draft.soundEnabled, disabled: alertsOff || saving,
+                  onChange: (checked) => update('soundEnabled', checked),
+                }),
+                h(SliderRow, {
+                  label: ts('settings.volume'), desc: ts('settings.volumeDesc'),
+                  value: draft.soundVolume, disabled: soundOff || saving,
+                  onChange: (value) => update('soundVolume', value),
+                }),
+                h(ToggleRow, {
+                  label: ts('settings.popup'), desc: ts('settings.popupDesc'),
+                  checked: draft.popupEnabled, disabled: alertsOff || saving,
+                  onChange: (checked) => update('popupEnabled', checked),
+                }),
+                h('div', { className: 'dsh-st-perm-row' },
+                  permissionPill,
+                  permission === 'default' ? h('button', {
+                    type: 'button', className: 'dsh-st-inline-btn',
+                    disabled: alertsOff || saving,
+                    onClick: () => { void ensureNotificationPermission() },
+                  }, ts('settings.requestPermission')) : null,
+                ),
+                h(ToggleRow, {
+                  label: ts('settings.rowHighlight'), desc: ts('settings.rowHighlightDesc'),
+                  checked: draft.rowHighlight, disabled: alertsOff || saving,
+                  onChange: (checked) => update('rowHighlight', checked),
+                }),
+                h('p', { className: 'dsh-st-muted' }, ts('settings.highlightLegend')),
+                h('div', { className: 'dsh-st-legend' },
+                  legend.map(({ family, kind }) => h('div', {
+                    key: family,
+                    className: 'dsh-st-legend-item dsh-st-legend-item--' + family,
+                  },
+                    h('span', { className: 'dsh-st-legend-label' },
+                      h('span', { className: 'dsh-st-legend-dot' }),
+                      ts('badge.' + family),
+                    ),
+                    h('button', {
+                      type: 'button', className: 'dsh-st-legend-test',
+                      disabled: alertsOff || saving || permission !== 'granted',
+                      onClick: () => testNotification(kind),
+                    }, ts('settings.testNotify')),
+                  ))),
+                h(ToggleRow, {
+                  label: ts('settings.pet'), desc: ts('settings.petDesc'),
+                  checked: draft.petEnabled, disabled: alertsOff || saving,
+                  onChange: (checked) => update('petEnabled', checked),
+                }),
+              ),
             ),
 
             h('section', { className: 'dsh-st-card' },
               h('div', { className: 'dsh-st-card-head' },
-                h('h3', { className: 'dsh-st-card-title' }, ts('settings.deleteTitle')),
-                h('p', { className: 'dsh-st-card-sub' }, ts('settings.deleteHint')),
+                h('span', { className: 'dsh-st-card-icon' }, h(StIcon, { name: 'trash' })),
+                h('div', {},
+                  h('h3', { className: 'dsh-st-card-title' }, ts('settings.deleteTitle')),
+                  h('p', { className: 'dsh-st-card-sub' }, ts('settings.deleteHint')),
+                ),
               ),
               h(ToggleRow, {
                 label: ts('settings.deleteEnabled'), desc: ts('settings.deleteEnabledDesc'),
@@ -1851,7 +1946,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'dsh-st-muted' }, ts('settings.deleteNote')),
             ),
 
-            h('div', { className: 'dsh-st-actions' },
+            h('div', { className: 'dsh-st-footer' },
               h('button', {
                 type: 'button', className: 'dsh-st-btn dsh-st-btn-outline', disabled: saving,
                 onClick: () => { setDraft({ ...DEFAULT_SETTINGS }); setMessage({ kind: 'ok', text: ts('settings.resetDone') }) },
@@ -1861,6 +1956,7 @@ window.__ModuleLoader__.load({
                 role: 'status',
               }, message.text),
               h('span', { className: 'dsh-st-actions-spacer' }),
+              dirty ? h('span', { className: 'dsh-st-dirty' }, ts('settings.dirty')) : null,
               h('button', {
                 type: 'button', className: 'dsh-st-btn dsh-st-btn-primary',
                 disabled: saving || !dirty, onClick: () => { void onSave() },
