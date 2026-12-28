@@ -43,8 +43,10 @@ async function fixture(t, count = 1) {
     mutate(fn) { Object.assign(this, fn(this)) },
     detachSession(id) { this.sessionIds = this.sessionIds.filter(x => x !== id) },
   }
+  const routes = []
   const ctx = {
     effect: fn => fn(), connection: { rpc: { handle: (_, handler) => { rpc = handler } } },
+    webServer: { register: (route) => { routes.push(route); return () => {} } },
     get() {}, emit() {}, logger: { warn() {} }, waterfall: async () => [],
     sessions: { get() {}, list: () => [] }, agents: new Map(),
     sessionPersistence: { list, stat: async id => (await list()).find(x => x.header.id === id) },
@@ -64,7 +66,7 @@ async function fixture(t, count = 1) {
       return rename(src, dest)
     })
   }
-  return { from, to, ctx, workspace, list, file, move, remove, crossDevice }
+  return { from, to, ctx, workspace, list, file, move, remove, crossDevice, routes, rpc }
 }
 
 for (const cross of [false, true]) {
@@ -212,4 +214,14 @@ test('wrong session id aborts rewriting and restores earlier headers', async t =
   assert.equal(JSON.parse((await read(f.file('id-0'))).split('\n')[0]).cwd, f.from)
   assert.deepEqual(await fs.readFile(f.file('id-1')), other)
   assert.equal(await fs.readFile(path.join(f.from, 'work.txt'), 'utf8'), 'keep')
+})
+
+test('merged session-cleaner routes are mounted and the old move RPC endpoints are gone', async t => {
+  const f = await fixture(t)
+  assert.equal(f.routes.length, 1)
+  assert.equal(f.routes[0].path, '/session-cleaner/api')
+  assert.equal(typeof f.routes[0].handler, 'function')
+  const legacy = await f.rpc('move-options', { sessionId: 'id-0' })
+  assert.equal(legacy.ok, false)
+  assert.equal(legacy.error.code, 'session-toolkit/unknown-endpoint')
 })
